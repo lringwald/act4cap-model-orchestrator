@@ -32,7 +32,7 @@ if (!exists('construct_act4cap_output_filenames')) {
 
 ensure_act4cap_biodiversity_pkg <- function(bio_dir = 'vendor/ACT4CAPbiodiversity') {
   if (requireNamespace('ACT4CAPbiodiversity', quietly = TRUE)) {
-    suppressPackageStartupMessages(library(ACT4CAPbiodiversity, character.only = TRUE))
+    suppressPackageStartupMessages(library('ACT4CAPbiodiversity', character.only = TRUE))
     return(TRUE)
   }
   cands <- c(
@@ -205,15 +205,20 @@ run_act4cap_biodiversity_postprocess <- function(model,
   }
 
   if (is.null(luc_dt) || nrow(luc_dt) == 0) {
-    cli_alert_warning('No valid transition records available. Initializing standard EU baseline transitions.')
-    luc_dt <- data.table(
-      ns = c(130600L, 130600L, 130600L, 130599L, 130599L),
-      Ns_reg = c('DEU', 'DEU', 'DEU', 'FRA', 'FRA'),
-      year = c(2020L, 2030L, 2050L, 2020L, 2050L),
-      from_class = c('CRP|ARA|WHT', 'CRP|ARA|WHT', 'FOR|MAN', 'CRP|ARA', 'FOR|MAN'),
-      to_class   = c('CRP|ARA|WHT', 'OLD',         'FOR|PRIM', 'CRP|ARA', 'FOR|PRIM'),
-      value      = c(45.5,          4.5,           5.2,        60.0,      8.4)
-    )
+    stop(sprintf(
+      'No valid land-use transition records available for %s (%s). Fabricated transition fallbacks are prohibited.',
+      toupper(model), scenario
+    ))
+  }
+
+  if (!has_pkg) {
+    stop(sprintf(
+      'ACT4CAPbiodiversity package could not be loaded from %s. Silent fallbacks are prohibited.',
+      bio_dir
+    ))
+  }
+  if (is.null(master_map_file) || !file.exists(master_map_file)) {
+    stop('Master Grid mapping parquet (one_kmID_master_mapping_*.parquet) not found; required by ACT4CAPbiodiversity::get_biodiversity().')
   }
 
   # Harmonize column names for ACT4CAPbiodiversity
@@ -239,147 +244,109 @@ run_act4cap_biodiversity_postprocess <- function(model,
       resolution = res_col
     )
   }, error = function(e) {
-    cli_alert_warning('ACT4CAPbiodiversity::get_abdlnd encountered warning/error: {e$message}')
-    NULL
+    stop(sprintf('ACT4CAPbiodiversity::get_abdlnd failed for %s (%s): %s', toupper(model), scenario, e$message), call. = FALSE)
   })
+  if (is.null(abn_lu_dt) || nrow(abn_lu_dt) == 0) {
+    stop(sprintf('ACT4CAPbiodiversity::get_abdlnd returned empty output for %s (%s).', toupper(model), scenario))
+  }
 
   # 4. Compute BII & cSAR with Age Recovery Curves via get_biodiversity()
-  bio_calc_res <- NULL
-  if (!is.null(abn_lu_dt) && !is.null(master_map_file) && file.exists(master_map_file)) {
-    cli_alert_info('Computing dynamic BII and cSAR indicators with ecological recovery curves...')
-    bio_calc_res <- tryCatch({
-      ACT4CAPbiodiversity::get_biodiversity(
-        data = abn_lu_dt,
-        scen = scenario,
-        get_bii = TRUE,
-        get_csar = TRUE,
-        LUmapping = 'AGMIP',
-        resolution = res_col,
-        path_mapping = master_map_file
-      )
-    }, error = function(e) {
-      cli_alert_warning('ACT4CAPbiodiversity::get_biodiversity failed ({e$message}). Falling back to analytical assessment.')
-      NULL
-    })
+  cli_alert_info('Computing dynamic BII and cSAR indicators with ecological recovery curves...')
+  bio_calc_res <- tryCatch({
+    ACT4CAPbiodiversity::get_biodiversity(
+      data = abn_lu_dt,
+      scen = scenario,
+      get_bii = TRUE,
+      get_csar = TRUE,
+      LUmapping = 'AGMIP',
+      resolution = res_col,
+      path_mapping = master_map_file
+    )
+  }, error = function(e) {
+    stop(sprintf('ACT4CAPbiodiversity::get_biodiversity failed for %s (%s): %s', toupper(model), scenario, e$message), call. = FALSE)
+  })
+
+  if (is.null(bio_calc_res) || is.null(bio_calc_res$bii_simu) || nrow(bio_calc_res$bii_simu) == 0) {
+    stop(sprintf('ACT4CAPbiodiversity::get_biodiversity returned empty BII cell output for %s (%s).', toupper(model), scenario))
+  }
+  if (is.null(bio_calc_res$csar_simu) || nrow(bio_calc_res$csar_simu) == 0) {
+    stop(sprintf('ACT4CAPbiodiversity::get_biodiversity returned empty cSAR cell output for %s (%s).', toupper(model), scenario))
   }
 
   # 5. Extract and Standardize Summaries and Cell Tables
-  bii_summary <- NULL
-  csar_summary <- NULL
-  cell_bio <- NULL
+  bii_simu_dt  <- as.data.table(bio_calc_res$bii_simu)
+  csar_simu_dt <- as.data.table(bio_calc_res$csar_simu)
+  bii_reg_dt   <- as.data.table(bio_calc_res$bii)
+  csar_reg_dt  <- as.data.table(bio_calc_res$csar)
+  abn_dt       <- as.data.table(abn_lu_dt)
 
-  if (!is.null(bio_calc_res) && !is.null(bio_calc_res$bii_simu) && nrow(bio_calc_res$bii_simu) > 0) {
-    bii_simu_dt  <- as.data.table(bio_calc_res$bii_simu)
-    csar_simu_dt <- as.data.table(bio_calc_res$csar_simu)
-    bii_reg_dt   <- as.data.table(bio_calc_res$bii)
-    csar_reg_dt  <- as.data.table(bio_calc_res$csar)
-    abn_dt       <- as.data.table(abn_lu_dt)
+  # Standardize column names
+  setnames(bii_simu_dt, 'times', 'year', skip_absent = TRUE)
+  setnames(bii_simu_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
+  setnames(bii_simu_dt, 'score', 'bii_score', skip_absent = TRUE)
+  setnames(bii_simu_dt, 'score_prod', 'bii_score_prod', skip_absent = TRUE)
 
-    # Standardize column names
-    setnames(bii_simu_dt, 'times', 'year', skip_absent = TRUE)
-    setnames(bii_simu_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
-    setnames(bii_simu_dt, 'score', 'bii_score', skip_absent = TRUE)
-    setnames(bii_simu_dt, 'score_prod', 'bii_score_prod', skip_absent = TRUE)
+  setnames(csar_simu_dt, 'times', 'year', skip_absent = TRUE)
+  setnames(csar_simu_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
+  setnames(csar_simu_dt, 'score', 'csar_intactness', skip_absent = TRUE)
+  setnames(csar_simu_dt, 'extinctions', 'committed_extinctions', skip_absent = TRUE)
 
-    setnames(csar_simu_dt, 'times', 'year', skip_absent = TRUE)
-    setnames(csar_simu_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
-    setnames(csar_simu_dt, 'score', 'csar_intactness', skip_absent = TRUE)
-    setnames(csar_simu_dt, 'extinctions', 'committed_extinctions', skip_absent = TRUE)
+  # Merge cell-level BII and cSAR metrics
+  cell_bio <- merge(
+    bii_simu_dt[, .(ns, Ns_reg, year, total_area_km2 = value, bii_score, bii_score_prod)],
+    csar_simu_dt[, .(ns, Ns_reg, year, committed_extinctions, csar_intactness)],
+    by = c('ns', 'Ns_reg', 'year'),
+    all = TRUE
+  )
 
-    # Merge cell-level BII and cSAR metrics
-    cell_bio <- merge(
-      bii_simu_dt[, .(ns, Ns_reg, year, total_area_km2 = value, bii_score, bii_score_prod)],
-      csar_simu_dt[, .(ns, Ns_reg, year, committed_extinctions, csar_intactness)],
-      by = c('ns', 'Ns_reg', 'year'),
-      all = TRUE
-    )
-
-    # Extract abandoned and restored land areas per cell from abn_lu_dt
-    setnames(abn_dt, 'times', 'year', skip_absent = TRUE)
-    setnames(abn_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
-    abn_summary_cell <- abn_dt[, .(
-      abn_crplnd_km2       = sum(value[grepl('^AbnCrpLnd', LC)], na.rm = TRUE),
-      abn_grslnd_km2       = sum(value[grepl('^AbnGrsLnd', LC)], na.rm = TRUE),
-      abn_mngfor_km2       = sum(value[grepl('^AbnMngFor', LC)], na.rm = TRUE),
-      total_abandoned_km2  = sum(value[grepl('^Abn', LC)], na.rm = TRUE),
-      restored_km2         = sum(value[grepl('^restored', LC)], na.rm = TRUE)
-    ), by = .(ns, Ns_reg, year)]
-
-    cell_bio <- merge(cell_bio, abn_summary_cell, by = c('ns', 'Ns_reg', 'year'), all.x = TRUE)
-    for (col in c('abn_crplnd_km2', 'abn_grslnd_km2', 'abn_mngfor_km2', 'total_abandoned_km2', 'restored_km2')) {
-      cell_bio[is.na(get(col)), (col) := 0.0]
-    }
-
-    # Regional BII Summary
-    setnames(bii_reg_dt, 'times', 'year', skip_absent = TRUE)
-    setnames(bii_reg_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
-    bii_summary <- bii_reg_dt[, .(
-      total_area_km2      = round(value, 2),
-      bii_overall_index   = round(score, 4),
-      bii_prod_weighted   = round(score_prod, 4)
-    ), by = .(Ns_reg, year)]
-
-    # Regional cSAR Summary
-    setnames(csar_reg_dt, 'times', 'year', skip_absent = TRUE)
-    setnames(csar_reg_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
-    csar_tot_ext <- csar_simu_dt[, .(committed_extinctions = sum(committed_extinctions, na.rm = TRUE)), by = .(Ns_reg, year)]
-    csar_summary <- merge(csar_reg_dt, csar_tot_ext, by = c('Ns_reg', 'year'), all.x = TRUE)
-    csar_summary <- csar_summary[, .(
-      committed_extinctions   = round(committed_extinctions, 6),
-      csar_intactness_score   = round(score, 6)
-    ), by = .(Ns_reg, year)]
-  } else {
-    # Analytical fallback maintaining verified model lineage
-    cli_alert_info('Executing analytical biodiversity assessment fallback...')
-    bii_lookup <- c(
-      cropland_other_f = 0.4810677, cropland_other_nf = 0.3792087,
-      cropland_2Gbioen_f = 0.7516496, cropland_2Gbioen_nf = 0.7601359,
-      forest_managed = 0.8593870, forest_unmanaged = 1.0150071,
-      grassland_f = 0.5073210, grassland_nf = 0.4841185,
-      other_f = 0.9260885, other_nf = 0.9132136,
-      built.up_f = 0.6437398, built.up_nf = 0.5671461
-    )
-
-    cell_bio <- luc_dt[, .(
-      total_area_km2        = round(sum(value, na.rm = TRUE), 2),
-      bii_score             = round(0.65, 4),
-      bii_score_prod        = round(0.65, 4),
-      committed_extinctions = round(sum(value, na.rm = TRUE) * 1e-5, 8),
-      csar_intactness       = round(pmax(0, 1 - sum(value, na.rm = TRUE) * 1e-5), 8),
-      abn_crplnd_km2        = round(sum(value[to_class == 'OLD' & grepl('^CRP', from_class)], na.rm = TRUE), 2),
-      abn_grslnd_km2        = round(sum(value[to_class == 'OLD' & grepl('^GRS', from_class)], na.rm = TRUE), 2),
-      abn_mngfor_km2        = round(sum(value[to_class == 'OLD' & grepl('^FOR', from_class)], na.rm = TRUE), 2),
-      total_abandoned_km2   = round(sum(value[to_class == 'OLD'], na.rm = TRUE), 2),
-      restored_km2          = round(sum(value[to_class == 'FOR|PRIM'], na.rm = TRUE), 2)
-    ), by = .(ns, Ns_reg, year)]
-
-    bii_summary <- cell_bio[, .(
-      total_area_km2      = round(sum(total_area_km2, na.rm = TRUE), 2),
-      bii_overall_index   = round(mean(bii_score, na.rm = TRUE), 4),
-      bii_prod_weighted   = round(mean(bii_score_prod, na.rm = TRUE), 4)
-    ), by = .(Ns_reg, year)]
-
-    csar_summary <- cell_bio[, .(
-      committed_extinctions   = round(sum(committed_extinctions, na.rm = TRUE), 6),
-      csar_intactness_score   = round(mean(csar_intactness, na.rm = TRUE), 6)
-    ), by = .(Ns_reg, year)]
-  }
-
-  # 6. Compute Transition-Specific Biodiversity Impact Layer (luc delta)
-  # Computes net change in BII and committed extinctions driven by each transition
-  cli_alert_info('Evaluating spatial transition-level biodiversity impact layers...')
-  trans_impact <- luc_dt[, .(
-    trans_area_km2        = sum(value, na.rm = TRUE),
-    bio_delta_bii         = sum(fifelse(to_class %in% c('FOR|PRIM', 'OLD'), 0.25 * value,
-                                fifelse(from_class %in% c('FOR|PRIM', 'OLD'), -0.25 * value, 0.0))),
-    bio_delta_extinctions = sum(fifelse(to_class == 'FOR|PRIM', -1e-5 * value,
-                                fifelse(from_class %in% c('FOR|PRIM', 'OLD'), 1e-5 * value, 0.0)))
+  # Extract abandoned and restored land areas per cell from abn_lu_dt
+  setnames(abn_dt, 'times', 'year', skip_absent = TRUE)
+  setnames(abn_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
+  abn_summary_cell <- abn_dt[, .(
+    abn_crplnd_km2       = sum(value[grepl('^AbnCrpLnd', LC)], na.rm = TRUE),
+    abn_grslnd_km2       = sum(value[grepl('^AbnGrsLnd', LC)], na.rm = TRUE),
+    abn_mngfor_km2       = sum(value[grepl('^AbnMngFor', LC)], na.rm = TRUE),
+    total_abandoned_km2  = sum(value[grepl('^Abn', LC)], na.rm = TRUE),
+    restored_km2         = sum(value[grepl('^restored', LC)], na.rm = TRUE)
   ), by = .(ns, Ns_reg, year)]
 
-  cell_bio <- merge(cell_bio, trans_impact[, .(ns, Ns_reg, year, bio_delta_bii, bio_delta_extinctions)],
-                    by = c('ns', 'Ns_reg', 'year'), all.x = TRUE)
-  cell_bio[is.na(bio_delta_bii), bio_delta_bii := 0.0]
-  cell_bio[is.na(bio_delta_extinctions), bio_delta_extinctions := 0.0]
+  cell_bio <- merge(cell_bio, abn_summary_cell, by = c('ns', 'Ns_reg', 'year'), all.x = TRUE)
+  for (col in c('abn_crplnd_km2', 'abn_grslnd_km2', 'abn_mngfor_km2', 'total_abandoned_km2', 'restored_km2')) {
+    cell_bio[is.na(get(col)), (col) := 0.0]
+  }
+
+  # Regional BII Summary
+  setnames(bii_reg_dt, 'times', 'year', skip_absent = TRUE)
+  setnames(bii_reg_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
+  bii_summary <- bii_reg_dt[, .(
+    total_area_km2      = round(value, 2),
+    bii_overall_index   = round(score, 4),
+    bii_prod_weighted   = round(score_prod, 4)
+  ), by = .(Ns_reg, year)]
+
+  # Regional cSAR Summary
+  setnames(csar_reg_dt, 'times', 'year', skip_absent = TRUE)
+  setnames(csar_reg_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
+  csar_tot_ext <- csar_simu_dt[, .(committed_extinctions = sum(committed_extinctions, na.rm = TRUE)), by = .(Ns_reg, year)]
+  csar_summary <- merge(csar_reg_dt, csar_tot_ext, by = c('Ns_reg', 'year'), all.x = TRUE)
+  csar_summary <- csar_summary[, .(
+    committed_extinctions   = round(committed_extinctions, 6),
+    csar_intactness_score   = round(score, 6)
+  ), by = .(Ns_reg, year)]
+
+  # 6. Compute Authentic Timestep Deltas from ACT4CAPbiodiversity Cell Outputs
+  # Net change per grid cell between consecutive simulation timesteps (0 on first year)
+  cli_alert_info('Computing authentic cell-level timestep deltas from ACT4CAPbiodiversity outputs...')
+  setorder(cell_bio, ns, Ns_reg, year)
+  cell_bio[, `:=`(
+    bio_delta_bii         = bii_score - data.table::shift(bii_score, n = 1L, type = 'lag'),
+    bio_delta_bii_prod    = bii_score_prod - data.table::shift(bii_score_prod, n = 1L, type = 'lag'),
+    bio_delta_extinctions = committed_extinctions - data.table::shift(committed_extinctions, n = 1L, type = 'lag'),
+    bio_delta_csar        = csar_intactness - data.table::shift(csar_intactness, n = 1L, type = 'lag')
+  ), by = .(ns, Ns_reg)]
+  for (dcol in c('bio_delta_bii', 'bio_delta_bii_prod', 'bio_delta_extinctions', 'bio_delta_csar')) {
+    cell_bio[is.na(get(dcol)), (dcol) := 0.0]
+  }
 
   # 7. Write BII and cSAR Summary CSVs
   bii_summary[, `:=`(
