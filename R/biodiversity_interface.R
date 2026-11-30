@@ -161,19 +161,23 @@ run_act4cap_biodiversity_postprocess <- function(model,
     cli_alert_warning('Master Grid mapping parquet not found. Spatial conversion may use package internal SimUID data.')
   }
 
-  # Load or synthesize transition records
+  # Load or synthesize transition records (always read all timesteps; slice by ns cells in TRIAL mode)
   luc_dt <- NULL
   if (!is.null(luc_file) && file.exists(luc_file)) {
     cli_alert_info('Ingesting authentic Land Use Change transition data: {basename(luc_file)}')
-    luc_dt <- read_cell_tabular_data(luc_file, nrows = fifelse(is_trial, 5000L, Inf))
+    luc_dt <- read_cell_tabular_data(luc_file, nrows = Inf)
   } else if (!is.null(lu_file) && file.exists(lu_file)) {
     cli_alert_info('Deriving transition events from consecutive land-use timesteps in: {basename(lu_file)}')
-    lu_raw <- read_cell_tabular_data(lu_file, nrows = fifelse(is_trial, 5000L, Inf))
+    lu_raw <- read_cell_tabular_data(lu_file, nrows = Inf)
     for (col in c('times', 'time')) if (col %in% names(lu_raw)) setnames(lu_raw, col, 'year', skip_absent = TRUE)
     for (col in c('area_km2', 'crp_area_km2')) if (col %in% names(lu_raw)) setnames(lu_raw, col, 'value', skip_absent = TRUE)
     if (!('Ns_reg' %in% names(lu_raw)) && 'region' %in% names(lu_raw)) setnames(lu_raw, 'region', 'Ns_reg')
     if (!('Ns_reg' %in% names(lu_raw))) lu_raw[, Ns_reg := 'EU']
     if (!('ns' %in% names(lu_raw)) && res_col %in% names(lu_raw)) setnames(lu_raw, res_col, 'ns')
+    if (is_trial && uniqueN(lu_raw$ns) > 250L) {
+      keep_ns <- head(sort(unique(lu_raw$ns)), 250L)
+      lu_raw <- lu_raw[ns %in% keep_ns]
+    }
     
     # Synthesize gross transition records from static annual stocks
     years_avail <- sort(unique(lu_raw$year))
@@ -233,6 +237,12 @@ run_act4cap_biodiversity_postprocess <- function(model,
   luc_dt[, year := as.integer(year)]
   luc_dt[, value := as.numeric(value)]
   luc_dt <- luc_dt[value > 0]
+
+  if (is_trial && uniqueN(luc_dt$ns) > 250L) {
+    keep_ns <- head(sort(unique(luc_dt$ns)), 250L)
+    luc_dt <- luc_dt[ns %in% keep_ns]
+    cli_alert_info('TRIAL mode: sliced to {length(keep_ns)} grid cells across all {uniqueN(luc_dt$year)} timesteps ({nrow(luc_dt)} transition rows).')
+  }
 
   cli_alert_info('Processing {nrow(luc_dt)} land-use transition records through ACT4CAPbiodiversity...')
 
