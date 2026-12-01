@@ -30,7 +30,7 @@ run_act4cap_swat_postprocess <- function(model,
                                          scenario,
                                          downscale_outputs,
                                          out_dir,
-                                         swat_dir = '/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus',
+                                         swat_dir = 'vendor/act4cap-swatplus',
                                          trial = FALSE,
                                          force = FALSE,
                                          ncores = 4,
@@ -39,6 +39,7 @@ run_act4cap_swat_postprocess <- function(model,
                                          version_tag = NULL,
                                          macro_output = NULL,
                                          gamble_dir = NULL,
+                                         work_dir = NULL,
                                          ...) {
   is_trial <- isTRUE(trial) || identical(trial, "1") || identical(trial, 1L)
   res_label <- normalize_grid_resolution(resolution)
@@ -91,18 +92,24 @@ run_act4cap_swat_postprocess <- function(model,
     stop(sprintf("SWAT+ toolkit directory not accessible: '%s'. Pass the declared SWATPLUS_DIR; no alternative locations are searched.", swat_dir), call. = FALSE)
   }
 
-  # Resolve HRU assets relative to the declared toolkit only, in a fixed and logged order:
-  #   (a) <pipeline_root>/00_inputs/swatplus_assets/default_hru_shp  (canonical, derived from <pipeline_root>/02_postmodels/swatplus)
-  #   (b) <swat_dir>/default_hru_shp                                  (toolkit-bundled copy)
+  # Resolve HRU assets strictly from declared paths (no cross-mount guessing), in a fixed and logged order:
+  #   (a) explicit ACT4CAP_DEFAULTS_DIR environment variable (if set)
+  #   (b) <work_dir>/00_inputs/swatplus_assets/default_hru_shp (canonical pipeline root)
+  #   (c) <pipeline_root>/00_inputs/swatplus_assets/default_hru_shp (when swat_dir ends with /02_postmodels/swatplus)
+  #   (d) <swat_dir>/default_hru_shp (toolkit-bundled copy)
   swat_dir_norm <- sub("[/\\\\]+$", "", gsub("\\\\", "/", swat_dir))
+  env_hru <- trimws(Sys.getenv("ACT4CAP_DEFAULTS_DIR", unset = ""))
+  work_hru <- if (!is.null(work_dir) && nzchar(work_dir)) {
+    file.path(sub("[/\\\\]+$", "", gsub("\\\\", "/", work_dir)), "00_inputs", "swatplus_assets", "default_hru_shp")
+  } else character(0)
   canonical_hru <- if (grepl("/02_postmodels/swatplus$", swat_dir_norm)) {
     file.path(sub("/02_postmodels/swatplus$", "", swat_dir_norm), "00_inputs", "swatplus_assets", "default_hru_shp")
   } else character(0)
-  hru_cands <- c(canonical_hru, file.path(swat_dir_norm, "default_hru_shp"))
+  hru_cands <- unique(c(if (nzchar(env_hru)) env_hru else character(0), work_hru, canonical_hru, file.path(swat_dir_norm, "default_hru_shp")))
   hru_ok <- vapply(hru_cands, function(d) is_accessible_dir(d) && file.exists(file.path(d, "hrus1.shp")), logical(1))
   defaults_dir <- if (any(hru_ok)) hru_cands[which(hru_ok)[1]] else hru_cands[length(hru_cands)]
   if (sum(hru_ok) > 1) {
-    cli_alert_warning("Both canonical and toolkit-bundled HRU assets exist; using canonical: {defaults_dir} (recorded in composite metadata).")
+    cli_alert_warning("Multiple declared HRU asset paths exist; using highest-precedence: {defaults_dir} (recorded in composite metadata).")
   }
 
   has_toolkit <- is_accessible_dir(swat_dir) && (file.exists(file.path(swat_dir, 'config.py')) || file.exists(file.path(swat_dir, '0_run_pipeline.py')))
@@ -270,21 +277,45 @@ run_act4cap_swat_postprocess <- function(model,
   Sys.setenv(ACT4CAP_TRIAL            = fifelse(is_trial, "1", "0"))
   Sys.setenv(ACT4CAP_FORCE            = fifelse(force, "1", "0"))
   Sys.setenv(ACT4CAP_CORES            = as.character(ncores))
+  Sys.setenv(ACT4CAP_SWAT_STEPS       = "1,2,3,4,5,6")
   Sys.setenv(PYTHONPATH               = paste(unique(c(swat_dir, Sys.getenv("PYTHONPATH"))), collapse = .Platform$path.sep))
 
+  toolkit_prov_file <- file.path(swat_dir, ".resolved_provenance")
+  if (!file.exists(toolkit_prov_file)) toolkit_prov_file <- file.path(swat_dir, ".vendor_commit")
+  toolkit_provenance <- if (file.exists(toolkit_prov_file)) {
+    trimws(paste(readLines(toolkit_prov_file, warn = FALSE), collapse = ""))
+  } else "local_dir"
+
   txtinout_dir <- file.path(defaults_dir, 'TxtInOut')
+  dispatch_start <- Sys.time()
   if (!isTRUE(is_trial)) {
     if (!file.exists(run_py)) {
       stop(sprintf("SWAT+ pipeline entrypoint '%s' not found in %s.", basename(run_py), swat_dir), call. = FALSE)
     }
-    cli_alert_info('Dispatching authentic SWAT+ pipeline: {basename(run_py)} [INPUT_ROOT={swat_input_root}, MODEL={toupper(model)}]...')
+    py_bin <- ""
+    for (py_cand in c("python3", "python")) {
+      cand_path <- Sys.which(py_cand)
+      if (nzchar(cand_path)) {
+        ver_rc <- tryCatch(suppressWarnings(system2(cand_path, "--version", stdout = FALSE, stderr = FALSE)), error = function(e) 1L)
+        if (identical(ver_rc, 0L)) { py_bin <- cand_path; break }
+      }
+    }
+    if (!nzchar(py_bin)) {
+      stop("Working Python interpreter ('python3' or 'python') not found on PATH for SWAT+ execution.", call. = FALSE)
+    }
+    cli_alert_info('Dispatching authentic SWAT+ pipeline (Steps 1-6 incl. SWAT+ binary): {basename(run_py)} [INPUT_ROOT={swat_input_root}, MODEL={toupper(model)}]...')
     scen_arg <- if (tolower(scenario) %in% c('base', 'baseline')) 'baseline' else scenario
-    dispatch_cmd <- sprintf('cd "%s" && python "%s" --scenario "%s" --models "%s"', swat_dir, basename(run_py), scen_arg, toupper(model))
-    status <- tryCatch({
-      system(dispatch_cmd)
-    }, error = function(e) {
-      stop(sprintf("SWAT+ Python execution failed: %s", conditionMessage(e)), call. = FALSE)
-    })
+    py_args <- c(shQuote(basename(run_py)), "--scenario", shQuote(scen_arg), "--models", shQuote(toupper(model)), "--from", "1", "--to", "6")
+    status <- tryCatch(
+      local({
+        old_wd <- setwd(swat_dir)
+        on.exit(setwd(old_wd), add = TRUE)
+        system2(py_bin, args = py_args)
+      }),
+      error = function(e) {
+        stop(sprintf("SWAT+ Python execution failed: %s", conditionMessage(e)), call. = FALSE)
+      }
+    )
     if (!identical(status, 0L) && !identical(status, 0)) {
       log_files <- list.files(swat_dir, pattern = "^pipeline_log_.*\\.txt$", full.names = TRUE)
       recent_log_msg <- ""
@@ -304,31 +335,12 @@ run_act4cap_swat_postprocess <- function(model,
     }
   }
 
-  # 4. Ingest Authentic SWAT+ Hydrological & Nutrient Simulation Tables
+  # 4. Verify & Ingest Authentic SWAT+ Hydrological & Nutrient Simulation Tables
   swat_scen_folder <- if (tolower(scenario) %in% c("base", "baseline")) "climate_baseline_landuse_baseline" else paste0("climate_baseline_landuse_", tolower(scenario))
   work_model_dir <- file.path(swat_work_root, swat_scen_folder, model_ds_folder)
   pers_model_dir <- file.path(swat_out_dir, swat_scen_folder, model_ds_folder)
-  if (!isTRUE(is_trial) && dir.exists(work_model_dir)) {
-    dir.create(pers_model_dir, recursive = TRUE, showWarnings = FALSE)
-    for (sub_d in c("landuse_input", "Nfertilizer_input", "scenario_files", "management_tables")) {
-      src_sub <- file.path(work_model_dir, sub_d)
-      if (dir.exists(src_sub)) {
-        file.copy(src_sub, pers_model_dir, recursive = TRUE, overwrite = TRUE)
-      }
-    }
-    src_txt <- file.path(work_model_dir, "TxtInOut")
-    dst_txt <- file.path(pers_model_dir, "TxtInOut")
-    if (dir.exists(src_txt)) {
-      dir.create(dst_txt, recursive = TRUE, showWarnings = FALSE)
-      txt_keep <- unique(c(
-        list.files(src_txt, pattern = "\\.(csv|log|sim|dtl|sch|hru|lum|ini|con|out)$|^_act4cap_", full.names = TRUE, ignore.case = TRUE),
-        list.files(file.path(work_model_dir, "management_tables"), full.names = TRUE)
-      ))
-      txt_keep <- txt_keep[file.exists(txt_keep)]
-      if (length(txt_keep) > 0) file.copy(txt_keep, dst_txt, overwrite = TRUE)
-    }
-  }
 
+  swat_exe_provenance <- "trial_reference_txtinout"
   if (isTRUE(is_trial)) {
     cli_alert_info('TRIAL mode: verifying SWAT+ output parser and raster exporter against mounted reference TxtInOut ({txtinout_dir}); full SWAT+ simulation runs when TRIAL=0.')
     if (!dir.exists(txtinout_dir)) {
@@ -337,9 +349,8 @@ run_act4cap_swat_postprocess <- function(model,
     target_txtinout <- txtinout_dir
     sim_source <- "trial_reference_txtinout"
   } else {
-    # Production strictly requires simulation outputs produced inside this scenario's SWAT+ run folder (never defaults_dir/TxtInOut)
     # Production reads ONLY this run's fresh working outputs (tempdir). The persisted copy under swat_out_dir
-    # is an archive of a previous/this run and must never be read back as a substitute for a failed run.
+    # is an archive and must never be read back as a substitute for a failed run.
     cand_txtinouts <- c(
       if (nzchar(model_ds_folder)) file.path(swat_work_root, swat_scen_folder, model_ds_folder, "TxtInOut") else character(0),
       Sys.glob(file.path(swat_work_root, swat_scen_folder, paste0("*", toupper(model), "*"), "TxtInOut"))
@@ -363,6 +374,62 @@ run_act4cap_swat_postprocess <- function(model,
         )))
       }
     }
+
+    # Verify Step 6 genuinely executed the SWAT+ binary and produced fresh CSVs
+    done_marker <- file.path(target_txtinout, "_act4cap_swat_done.txt")
+    run_log_f   <- file.path(target_txtinout, "swatplus_run.log")
+    if (!file.exists(done_marker)) {
+      stop(cli::format_error(c(
+        "x" = "SWAT+ execution completion marker '_act4cap_swat_done.txt' is missing in '{target_txtinout}'.",
+        "!" = "Step 6 (6_run_swatplus.py) did not complete a SWAT+ binary simulation; reading pre-existing template CSVs is strictly prohibited."
+      )), call. = FALSE)
+    }
+    done_lines <- readLines(done_marker, warn = FALSE)
+    if (!any(grepl("^status=OK$", trimws(done_lines)))) {
+      stop(sprintf("SWAT+ completion marker '%s' lacks 'status=OK': %s", done_marker, paste(done_lines, collapse = " | ")), call. = FALSE)
+    }
+    swat_exe_provenance <- paste(trimws(done_lines), collapse = "; ")
+
+    if (!file.exists(run_log_f)) {
+      stop(sprintf("SWAT+ execution log 'swatplus_run.log' missing in '%s'.", target_txtinout), call. = FALSE)
+    }
+    log_txt <- paste(readLines(run_log_f, warn = FALSE), collapse = "\n")
+    if (!grepl("execution successfully completed", log_txt, ignore.case = TRUE)) {
+      stop(sprintf("SWAT+ log '%s' does not contain 'Execution successfully completed'.", run_log_f), call. = FALSE)
+    }
+
+    req_csvs <- file.path(target_txtinout, c("basin_wb_aa.csv", "basin_nb_aa.csv", "basin_ls_aa.csv"))
+    missing_req <- basename(req_csvs[!file.exists(req_csvs) | file.info(req_csvs)$size <= 0])
+    if (length(missing_req) > 0) {
+      stop(sprintf("SWAT+ binary completed without writing non-empty required output table(s): %s", paste(missing_req, collapse = ", ")), call. = FALSE)
+    }
+    stale_req <- basename(req_csvs[file.info(req_csvs)$mtime < (dispatch_start - 2)])
+    if (length(stale_req) > 0) {
+      stop(sprintf(
+        "Stale/pre-existing SWAT+ output table(s) detected in '%s' (mtime precedes Step 6 dispatch): %s",
+        target_txtinout, paste(stale_req, collapse = ", ")
+      ), call. = FALSE)
+    }
+
+    # Only persist working folder AFTER verifying genuine SWAT+ binary execution
+    if (dir.exists(work_model_dir)) {
+      dir.create(pers_model_dir, recursive = TRUE, showWarnings = FALSE)
+      for (sub_d in c("landuse_input", "Nfertilizer_input", "scenario_files", "management_tables")) {
+        src_sub <- file.path(work_model_dir, sub_d)
+        if (dir.exists(src_sub)) {
+          file.copy(src_sub, pers_model_dir, recursive = TRUE, overwrite = TRUE)
+        }
+      }
+      dst_txt <- file.path(pers_model_dir, "TxtInOut")
+      dir.create(dst_txt, recursive = TRUE, showWarnings = FALSE)
+      txt_keep <- unique(c(
+        list.files(target_txtinout, pattern = "\\.(csv|log|sim|dtl|sch|hru|lum|ini|con|out)$|^_act4cap_", full.names = TRUE, ignore.case = TRUE),
+        list.files(file.path(work_model_dir, "management_tables"), full.names = TRUE)
+      ))
+      txt_keep <- txt_keep[file.exists(txt_keep)]
+      if (length(txt_keep) > 0) file.copy(txt_keep, dst_txt, overwrite = TRUE)
+    }
+
     sim_source <- "authentic_run_txtinout"
   }
 
@@ -541,7 +608,9 @@ run_act4cap_swat_postprocess <- function(model,
       txtinout          = target_txtinout,
       hru_assets_dir    = defaults_dir,
       indicator_source  = indicator_source,
-      simulation_source = sim_source
+      simulation_source = sim_source,
+      toolkit_provenance = toolkit_provenance,
+      swat_exe_provenance = swat_exe_provenance
     )
   ), composite_rds)
 
@@ -561,6 +630,8 @@ run_act4cap_swat_postprocess <- function(model,
     simulation_source = sim_source,
     indicator_source  = indicator_source,
     hru_assets_dir    = defaults_dir,
+    toolkit_provenance = toolkit_provenance,
+    swat_exe_provenance = swat_exe_provenance,
     cached            = FALSE
   ))
 }

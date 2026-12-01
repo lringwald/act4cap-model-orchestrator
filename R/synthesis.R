@@ -196,7 +196,9 @@ synthesize_act4cap_results <- function(model,
       downscale_lu_file      = downscale_path,
       downscale_luc_file     = downscale_res$luc_file,
       master_grid_parquet    = master_grid_pq,
-      swat_simulation_source = swat_res$simulation_source
+      swat_simulation_source = swat_res$simulation_source,
+      swat_toolkit_provenance = swat_res$toolkit_provenance,
+      swat_exe_provenance    = swat_res$swat_exe_provenance
     ),
     artifacts = list(
       synthesis = list(

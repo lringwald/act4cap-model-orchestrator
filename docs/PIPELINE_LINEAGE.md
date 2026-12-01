@@ -108,13 +108,14 @@ flowchart TD
 * **Purpose**: Simulates hydrological catchment dynamics, nutrient leaching, and soil erosion across European river basins using SWAT+.
 * **Executable Script**: [`R/swat_interface.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/swat_interface.R) (`run_act4cap_swat_postprocess()`).
 * **Sourced Model Toolkit**:
-  - Pipeline root: `02_postmodels/swatplus/` (`W:/ACT4CAP-model-pipeline/02_postmodels/swatplus/` or `/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus/`)
-  - Hydrological Assets: `default_hru_shp/` (`hrus1.shp`), `config.py`, `0_run_pipeline.py`, and calibrated catchment reference `default_hru_shp/TxtInOut/`.
+  - Workflow scripts: `vendor/act4cap-swatplus` (`0_run_pipeline.py` through `6_run_swatplus.py`, provisioned to `/tmp/swatplus-live` on cluster startup with `.resolved_provenance` recorded).
+  - Hydrological Assets: `00_inputs/swatplus_assets/default_hru_shp/` (`hrus1.shp`, `Rev_61_0_1_64rel.exe`, and calibrated reference `TxtInOut/`).
 * **Strict Stage Contract**:
   - `SWATPLUS_DIR` is the single declared toolkit location (only the documented `/mnt/wdrv` ↔ `T:`/`W:` mount translation is applied, and logged). The orchestrator fails fast before downscaling if SWAT+ is active and the directory is inaccessible; no drive-letter candidate search.
-  - HRU assets are resolved only relative to the toolkit, in a fixed order: `<pipeline_root>/00_inputs/swatplus_assets/default_hru_shp`, then `<SWATPLUS_DIR>/default_hru_shp`; the directory used is recorded as `hru_assets_dir`.
-  - SWAT+ input rasters come only from this run's downscaling folder (`downscale_outputs$out_folder`); `03_outputs/downscaling` is never scanned for other runs or vintages.
-  - Production requires `0_run_pipeline.py` (individual step scripts are never substituted) and reads only this run's fresh working `TxtInOut`; the archived copy from a previous run is never read back, and multiple matching run folders abort as ambiguous.
+  - HRU assets are resolved strictly from declared paths (`ACT4CAP_DEFAULTS_DIR`, `<WORK_DIR>/00_inputs/swatplus_assets/default_hru_shp`, or `<SWATPLUS_DIR>/default_hru_shp`); the directory used is recorded as `hru_assets_dir`.
+  - SWAT+ input rasters come only from this run's downscaling folder (`downscale_outputs$out_folder`), and `config.py` matches only `LANDUSE_SCENARIO` (no `|base` raster fallback).
+  - Steps 2, 5, and 6 purge all pre-existing template `*_aa.csv` / `swatplus_run.log` / `_act4cap_swat_done.txt` files from `<model>/TxtInOut` before running the SWAT+ executable (`Rev_61_0_1_64rel.exe` natively on Windows, or via headless `wine64` / native `swatplus` binary on Linux). Every step (`1`–`6`) exits non-zero if any selected model fails or is skipped.
+  - Production dispatches `0_run_pipeline.py --from 1 --to 6` (`ACT4CAP_SWAT_STEPS="1,2,3,4,5,6"`) and verifies `_act4cap_swat_done.txt` (`status=OK`), `"Execution successfully completed"` in `swatplus_run.log`, and fresh `mtime >= dispatch_start` on `basin_wb_aa.csv`, `basin_nb_aa.csv`, and `basin_ls_aa.csv` before persisting outputs (`swat_exe_provenance` recorded in `manifest.json`).
   - Indicators come from the area-weighted basin tables (`basin_wb_aa.csv`, `basin_ls_aa.csv`) only, recorded as `indicator_source = "basin_aa"`; HRU tables are archived but not used. `raw_swatplus_outputs/` is cleared before each archive so stale files cannot persist.
   - Downscaled `lu_dt` ingestion retains all timesteps, enforces keys `(ns, Ns_reg, year)`, requires area and land-use class columns (failing if missing rather than synthesizing `0.0` or 100% cropland), and slices by up to `250L` cells only when `trial = TRUE`.
   - In production (`!trial`), requires `0_run_pipeline.py` and strictly prohibits cross-scenario raster globs or fallback to `default_hru_shp/TxtInOut`. Reference `TxtInOut` is used strictly in `trial = TRUE` runs with explicit `simulation_source = "trial_reference_txtinout"`.

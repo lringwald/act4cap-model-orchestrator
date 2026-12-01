@@ -1,0 +1,33 @@
+# Large SWAT+ data assets & shapefiles (>100MB)
+default_hru_shp/
+TxtInOut/
+*.shp
+*.dbf
+*.shx
+*.prj
+*.cpg
+*.tif
+*.parquet
+*.nc
+*.exe
+*.zip
+*.tar.gz
+
+# Python / Environment
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.log
+pipeline_log_*.txt
+*.txt.tmp
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+.vscode/
+.idea/
+

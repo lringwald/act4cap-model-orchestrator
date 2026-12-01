@@ -54,7 +54,7 @@ WORK_DIR         <- get_param('WORK_DIR', '/mnt/wdrv/ACT4CAP-model-pipeline')
 OUTPUT_DIR       <- get_param('OUTPUT_DIR', '03_outputs')
 INPUT_DIR        <- get_param('INPUT_DIR', '00_inputs/macro_models')
 GAMBLE_DIR       <- get_param('CASCADING_GAMBLE_DIR', 'g:/My Drive/R/cascadinggamble-core')
-SWATPLUS_DIR     <- get_param('SWATPLUS_DIR', '/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus')
+SWATPLUS_DIR     <- get_param('SWATPLUS_DIR', 'vendor/act4cap-swatplus')
 BIODIVERSITY_DIR <- get_param('BIODIVERSITY_LINK_DIR', 'vendor/ACT4CAPbiodiversity')
 CASCADE_ENGINE_SOURCE <- tolower(get_param('CASCADE_ENGINE_SOURCE', 'live'))
 
@@ -308,7 +308,8 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
       run_date = RUN_DATE,
       version_tag = VERSION_TAG,
       macro_output = m_macro_name,
-      gamble_dir = gamble_dir_resolved
+      gamble_dir = gamble_dir_resolved,
+      work_dir = work_dir_resolved
     )
   }
   
@@ -331,7 +332,8 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
       run_date = RUN_DATE,
       version_tag = VERSION_TAG,
       macro_output = m_macro_name,
-      gamble_dir = gamble_dir_resolved
+      gamble_dir = gamble_dir_resolved,
+      work_dir = work_dir_resolved
     )
   }
   

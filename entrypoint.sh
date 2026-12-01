@@ -166,6 +166,38 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
     exit 1
   fi
 
+  # Provision act4cap-swatplus scripts in /tmp/swatplus-live when using default/vendored SWATPLUS_DIR
+  if [ "$SWATPLUS_DIR" = "vendor/act4cap-swatplus" ] || [ "$SWATPLUS_DIR" = "/app/vendor/act4cap-swatplus" ] || [ "$SWATPLUS_DIR" = "$WORK_DIR/02_postmodels/swatplus" ]; then
+    rm -rf /tmp/swatplus-live 2>/dev/null || true
+    mkdir -p /tmp/swatplus-live
+    SWAT_PROV="unknown"
+    if [ -d "/app/vendor/act4cap-swatplus" ]; then
+      cp -rf /app/vendor/act4cap-swatplus/. /tmp/swatplus-live/
+      SWAT_SHA="$(cat /app/vendor/act4cap-swatplus/.vendor_commit 2>/dev/null || echo vendored)"
+      SWAT_PROV="container_vendor:${SWAT_SHA}"
+      echo ">>> Seeded /tmp/swatplus-live from container image (/app/vendor/act4cap-swatplus, ${SWAT_SHA})"
+    fi
+    if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ]; then
+      if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 https://github.com/lringwald/act4cap-swatplus.git /tmp/swatplus-git 2>/dev/null; then
+        SWAT_GIT_SHA="$(git -C /tmp/swatplus-git rev-parse --short HEAD 2>/dev/null || echo live)"
+        cp -rf /tmp/swatplus-git/. /tmp/swatplus-live/
+        rm -rf /tmp/swatplus-git
+        SWAT_PROV="github_live:${SWAT_GIT_SHA}"
+        echo ">>> Refreshed /tmp/swatplus-live from live GitHub repository (${SWAT_GIT_SHA})"
+      fi
+    fi
+    printf '%s\n' "$SWAT_PROV" > /tmp/swatplus-live/.resolved_provenance
+    if [ ! -f "/tmp/swatplus-live/0_run_pipeline.py" ]; then
+      echo "ERROR: Could not provision /tmp/swatplus-live (0_run_pipeline.py missing)." >&2
+      exit 1
+    fi
+    export SWATPLUS_DIR="/tmp/swatplus-live"
+    if [ -z "${ACT4CAP_DEFAULTS_DIR:-}" ] && [ -f "$WORK_DIR/00_inputs/swatplus_assets/default_hru_shp/hrus1.shp" ]; then
+      export ACT4CAP_DEFAULTS_DIR="$WORK_DIR/00_inputs/swatplus_assets/default_hru_shp"
+      echo ">>> Linked ACT4CAP_DEFAULTS_DIR -> $ACT4CAP_DEFAULTS_DIR"
+    fi
+  fi
+
   # Set top-level directory permissions only (NEVER chmod -R across FUSE mounts!)
   chmod a+rwX "$WORK_DIR/$OUTPUT_DIR" "$WORK_DIR/02_postmodels" 2>/dev/null || true
   if [ ! -L "$OUTPUT_DIR" ]; then

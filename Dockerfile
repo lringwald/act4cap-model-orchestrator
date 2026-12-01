@@ -39,6 +39,13 @@ RUN if [ -d "/app/vendor/gamble-cascade/external/cascade-core" ]; then \
       echo "ERROR: vendored cascade-core missing" >&2 && exit 1; \
     fi
 
+# Verify vendored SWAT+ Python toolkit and Wine runtime for Windows SWAT+ binary
+RUN if [ ! -f "/app/vendor/act4cap-swatplus/0_run_pipeline.py" ]; then \
+      echo "ERROR: /app/vendor/act4cap-swatplus/0_run_pipeline.py missing" >&2 && exit 1; \
+    fi \
+ && python3 -m py_compile /app/vendor/act4cap-swatplus/*.py \
+ && wine64 --version
+
 # Ensure executable permissions for unprivileged cluster runner
 RUN chmod +x /app/entrypoint.sh /app/tools/build_id.sh /app/tools/gen_config.R \
  && chmod -R a+rwX /app

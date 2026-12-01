@@ -198,8 +198,8 @@
       "SWATPLUS_DIR": {
         "type": "string",
         "title": "SWAT+ Toolkit Directory",
-        "description": "SWAT+ Toolkit Directory -- Path to the SWAT+ Python scripts (0-6) and post-model workspaces under ACT4CAP-model-pipeline/02_postmodels/swatplus (with default_hru_shp resolved in 00_inputs/swatplus_assets/default_hru_shp).",
-        "default": "/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus"
+        "description": "SWAT+ Toolkit Directory -- Path to the vendored act4cap-swatplus Python workflow scripts (0_run_pipeline.py through 6_run_swatplus.py). HRU shapefiles and the SWAT+ executable are resolved from WORK_DIR/00_inputs/swatplus_assets/default_hru_shp (or ACT4CAP_DEFAULTS_DIR).",
+        "default": "vendor/act4cap-swatplus"
       },
       "BIODIVERSITY_LINK_DIR": {
         "type": "string",

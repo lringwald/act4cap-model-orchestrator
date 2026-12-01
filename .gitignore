@@ -18,6 +18,8 @@ data/raw/
 *.qs
 vendor/*
 !vendor/ACT4CAPbiodiversity/
+!vendor/act4cap-swatplus/
+!vendor/act4cap-swatplus/**
 !vendor/cascade-core/
 !vendor/gamble-cascade/
 scratch/

@@ -20,6 +20,6 @@
   "INPUT_DIR": "00_inputs/macro_models",
   "CASCADING_GAMBLE_DIR": "/app/gamble-cascade",
   "CASCADE_ENGINE_SOURCE": "live",
-  "SWATPLUS_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus",
+  "SWATPLUS_DIR": "vendor/act4cap-swatplus",
   "BIODIVERSITY_LINK_DIR": "vendor/ACT4CAPbiodiversity"
 }
