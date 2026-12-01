@@ -10,8 +10,10 @@
   "NCORES": "4",
   "TRIAL": "0",
   "FORCE": "0",
-  "WORK_DIR": "/mnt/wdrv/act4cap",
-  "OUTPUT_DIR": "outputs",
-  "INPUT_DIR": "inputs",
-  "CASCADING_GAMBLE_DIR": "/app/cascadinggamble-core"
+  "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
+  "OUTPUT_DIR": "03_outputs",
+  "INPUT_DIR": "00_inputs/macro_models",
+  "CASCADING_GAMBLE_DIR": "/app/gamble-cascade",
+  "BIODIVERSITY_LINK_DIR": "vendor/ACT4CAPbiodiversity",
+  "MACRO_OUTPUT": "20261130_GLOBIOM_generic_output_383.csv"
 }

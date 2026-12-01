@@ -58,8 +58,6 @@ run_act4cap_biodiversity_postprocess <- function(model,
                                                  downscale_outputs,
                                                  out_dir,
                                                  bio_dir = 'vendor/ACT4CAPbiodiversity',
-                                                 mapping_file = 'config/mapping_agmip_to_biodiversity_link.csv',
-                                                 postmodel_mode = 'full',
                                                  trial = FALSE,
                                                  force = FALSE,
                                                  ncores = 4,
@@ -69,23 +67,15 @@ run_act4cap_biodiversity_postprocess <- function(model,
                                                  macro_output = NULL,
                                                  gamble_dir = NULL,
                                                  ...) {
-  is_trial <- trial
+  is_trial <- isTRUE(trial) || identical(trial, "1") || identical(trial, 1L)
   res_label <- normalize_grid_resolution(resolution)
   res_col   <- paste0('EEA_', res_label, 'ID')
 
   cli_h3('ACT4CAP Biodiversity Assessment [{toupper(model)} | {scenario}]')
-  cli_alert_info('Biodiversity Engine: {bio_dir} (Mode: {toupper(postmodel_mode)}, Resolution: {res_label})')
+  cli_alert_info('Biodiversity Engine: {bio_dir} (Mode: {fifelse(is_trial, "TRIAL", "PRODUCTION")}, Resolution: {res_label})')
 
   # Resolve macro model output name / vintage
-  macro_out_name <- if (!is.null(macro_output) && nzchar(macro_output)) {
-    macro_output
-  } else if (!is.null(downscale_outputs$input_vintage$name)) {
-    downscale_outputs$input_vintage$name
-  } else if (!is.null(downscale_outputs$source_name)) {
-    downscale_outputs$source_name
-  } else {
-    basename(downscale_outputs$lu_csv)
-  }
+  macro_out_name <- resolve_macro_output_name(macro_output, downscale_outputs)
 
   fn <- construct_act4cap_output_filenames(
     model = model,
@@ -133,110 +123,80 @@ run_act4cap_biodiversity_postprocess <- function(model,
     cli_alert_warning('ACT4CAPbiodiversity package could not be loaded; verifying vendor directory.')
   }
 
-  # 2. Locate Land Use Change Transitions (luc) and Static Land Use (lu)
+  # 2. Locate authentic Land Use Change Transitions (luc)
   luc_file <- if (!is.null(downscale_outputs$luc_parquet) && file.exists(downscale_outputs$luc_parquet)) {
     downscale_outputs$luc_parquet
   } else if (!is.null(downscale_outputs$luc_file) && file.exists(downscale_outputs$luc_file)) {
     downscale_outputs$luc_file
+  } else if (!is.null(downscale_outputs$out_folder) && is_accessible_dir(downscale_outputs$out_folder)) {
+    cands <- list.files(
+      downscale_outputs$out_folder,
+      pattern = sprintf('_luc_%s\\.(parquet|csv)$', tolower(scenario)),
+      full.names = TRUE,
+      ignore.case = TRUE
+    )
+    if (length(cands) > 0) {
+      pqs <- cands[grepl('\\.parquet$', cands, ignore.case = TRUE)]
+      if (length(pqs) > 0) sort(pqs, decreasing = TRUE)[1] else sort(cands, decreasing = TRUE)[1]
+    } else NULL
   } else {
-    cand_dir <- if (!is.null(downscale_outputs$out_folder)) downscale_outputs$out_folder else out_dir
-    cands <- list.files(cand_dir, pattern = sprintf('.*luc_%s\\.(parquet|csv)$', tolower(scenario)), full.names = TRUE)
-    if (length(cands) == 0) cands <- list.files(cand_dir, pattern = '.*luc.*\\.(parquet|csv)$', full.names = TRUE)
-    if (length(cands) > 0) cands[1] else NULL
+    NULL
   }
 
-  lu_file <- if (!is.null(downscale_outputs$lu_parquet) && file.exists(downscale_outputs$lu_parquet)) {
-    downscale_outputs$lu_parquet
-  } else if (!is.null(downscale_outputs$lu_file) && file.exists(downscale_outputs$lu_file)) {
-    downscale_outputs$lu_file
-  } else {
-    downscale_outputs$lu_csv
+  if (is.null(luc_file) || !file.exists(luc_file)) {
+    stop(sprintf(
+      "Authentic Land Use Change transition table (_luc_%s.parquet) not found for %s (%s). Synthesizing gross transitions from net land-use stocks via 'OLD' is prohibited.",
+      tolower(scenario), toupper(model), scenario
+    ), call. = FALSE)
   }
 
   # Master grid parquet for SimUID -> EEA_<res>ID spatial aggregation
   master_map_file <- find_master_grid_parquet(gamble_dir)
-  if (!is.null(master_map_file)) {
-    cli_alert_success('Resolved Master Grid mapping parquet: {basename(master_map_file)}')
-  } else {
-    cli_alert_warning('Master Grid mapping parquet not found. Spatial conversion may use package internal SimUID data.')
+  if (is.null(master_map_file) || !file.exists(master_map_file)) {
+    stop('Master Grid mapping parquet (one_kmID_master_mapping_*.parquet) not found; required by ACT4CAPbiodiversity::get_biodiversity().', call. = FALSE)
   }
-
-  # Load or synthesize transition records (always read all timesteps; slice by ns cells in TRIAL mode)
-  luc_dt <- NULL
-  if (!is.null(luc_file) && file.exists(luc_file)) {
-    cli_alert_info('Ingesting authentic Land Use Change transition data: {basename(luc_file)}')
-    luc_dt <- read_cell_tabular_data(luc_file, nrows = Inf)
-  } else if (!is.null(lu_file) && file.exists(lu_file)) {
-    cli_alert_info('Deriving transition events from consecutive land-use timesteps in: {basename(lu_file)}')
-    lu_raw <- read_cell_tabular_data(lu_file, nrows = Inf)
-    for (col in c('times', 'time')) if (col %in% names(lu_raw)) setnames(lu_raw, col, 'year', skip_absent = TRUE)
-    for (col in c('area_km2', 'crp_area_km2')) if (col %in% names(lu_raw)) setnames(lu_raw, col, 'value', skip_absent = TRUE)
-    if (!('Ns_reg' %in% names(lu_raw)) && 'region' %in% names(lu_raw)) setnames(lu_raw, 'region', 'Ns_reg')
-    if (!('Ns_reg' %in% names(lu_raw))) lu_raw[, Ns_reg := 'EU']
-    if (!('ns' %in% names(lu_raw)) && res_col %in% names(lu_raw)) setnames(lu_raw, res_col, 'ns')
-    if (is_trial && uniqueN(lu_raw$ns) > 250L) {
-      keep_ns <- head(sort(unique(lu_raw$ns)), 250L)
-      lu_raw <- lu_raw[ns %in% keep_ns]
-    }
-    
-    # Synthesize gross transition records from static annual stocks
-    years_avail <- sort(unique(lu_raw$year))
-    if (length(years_avail) >= 2) {
-      syn_list <- list()
-      for (i in 2:length(years_avail)) {
-        y_prev <- years_avail[i - 1]
-        y_curr <- years_avail[i]
-        dt_prev <- lu_raw[year == y_prev]
-        dt_curr <- lu_raw[year == y_curr]
-        m_step <- merge(dt_prev, dt_curr, by = c('ns', 'Ns_reg', 'lu'), suffixes = c('_prev', '_curr'), all = TRUE)
-        m_step[is.na(value_prev), value_prev := 0]
-        m_step[is.na(value_curr), value_curr := 0]
-        m_step[, diff := value_curr - value_prev]
-        
-        # Positive change treated as transition to class, negative as transition from class
-        syn_trans <- m_step[abs(diff) > 1e-4, .(
-          ns = ns,
-          Ns_reg = Ns_reg,
-          year = y_curr,
-          from_class = fifelse(diff < 0, lu, 'OLD'),
-          to_class   = fifelse(diff > 0, lu, 'OLD'),
-          value      = abs(diff)
-        )]
-        syn_list[[length(syn_list) + 1]] <- syn_trans
-      }
-      luc_dt <- rbindlist(syn_list)
-    }
-  }
-
-  if (is.null(luc_dt) || nrow(luc_dt) == 0) {
-    stop(sprintf(
-      'No valid land-use transition records available for %s (%s). Fabricated transition fallbacks are prohibited.',
-      toupper(model), scenario
-    ))
-  }
+  cli_alert_success('Resolved Master Grid mapping parquet: {basename(master_map_file)}')
 
   if (!has_pkg) {
     stop(sprintf(
       'ACT4CAPbiodiversity package could not be loaded from %s. Silent fallbacks are prohibited.',
       bio_dir
-    ))
-  }
-  if (is.null(master_map_file) || !file.exists(master_map_file)) {
-    stop('Master Grid mapping parquet (one_kmID_master_mapping_*.parquet) not found; required by ACT4CAPbiodiversity::get_biodiversity().')
+    ), call. = FALSE)
   }
 
-  # Harmonize column names for ACT4CAPbiodiversity
+  cli_alert_info('Ingesting authentic Land Use Change transition data: {basename(luc_file)}')
+  luc_dt <- read_cell_tabular_data(luc_file, nrows = Inf)
+  if (is.null(luc_dt) || nrow(luc_dt) == 0) {
+    stop(sprintf(
+      'Land-use transition table %s is empty for %s (%s).',
+      basename(luc_file), toupper(model), scenario
+    ), call. = FALSE)
+  }
+
+  # Harmonize and validate column names for ACT4CAPbiodiversity
   for (col in c('times', 'time')) if (col %in% names(luc_dt)) setnames(luc_dt, col, 'year', skip_absent = TRUE)
   for (col in c('from', 'source_class')) if (col %in% names(luc_dt)) setnames(luc_dt, col, 'from_class', skip_absent = TRUE)
   for (col in c('to', 'target_class')) if (col %in% names(luc_dt)) setnames(luc_dt, col, 'to_class', skip_absent = TRUE)
   for (col in c('area_km2', 'crp_area_km2', 'area')) if (col %in% names(luc_dt)) setnames(luc_dt, col, 'value', skip_absent = TRUE)
   if (!('Ns_reg' %in% names(luc_dt)) && 'region' %in% names(luc_dt)) setnames(luc_dt, 'region', 'Ns_reg')
-  if (!('Ns_reg' %in% names(luc_dt))) luc_dt[, Ns_reg := 'EU']
+  if (!('Ns_reg' %in% names(luc_dt))) {
+    stop("Transition table lacks required region column ('Ns_reg' or 'region').", call. = FALSE)
+  }
   if (!('ns' %in% names(luc_dt)) && res_col %in% names(luc_dt)) setnames(luc_dt, res_col, 'ns')
+  missing_luc_cols <- setdiff(c('ns', 'Ns_reg', 'year', 'from_class', 'to_class', 'value'), names(luc_dt))
+  if (length(missing_luc_cols) > 0) {
+    stop(sprintf(
+      "Transition table %s lacks required column(s): %s",
+      basename(luc_file), paste(missing_luc_cols, collapse = ', ')
+    ), call. = FALSE)
+  }
   luc_dt[, ns := as.integer(ns)]
   luc_dt[, year := as.integer(year)]
   luc_dt[, value := as.numeric(value)]
   luc_dt <- luc_dt[value > 0]
+  if (nrow(luc_dt) == 0) {
+    stop(sprintf('No positive land-use transition records in %s for %s (%s).', basename(luc_file), toupper(model), scenario), call. = FALSE)
+  }
 
   if (is_trial && uniqueN(luc_dt$ns) > 250L) {
     keep_ns <- head(sort(unique(luc_dt$ns)), 250L)
@@ -325,7 +285,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
     cell_bio[is.na(get(col)), (col) := 0.0]
   }
 
-  # Regional BII Summary
+  # Regional BII Summary + regional abandonment/restoration totals
   setnames(bii_reg_dt, 'times', 'year', skip_absent = TRUE)
   setnames(bii_reg_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
   bii_summary <- bii_reg_dt[, .(
@@ -333,6 +293,14 @@ run_act4cap_biodiversity_postprocess <- function(model,
     bii_overall_index   = round(score, 4),
     bii_prod_weighted   = round(score_prod, 4)
   ), by = .(Ns_reg, year)]
+
+  abn_reg_dt <- cell_bio[, .(
+    total_abandoned_km2 = round(sum(total_abandoned_km2, na.rm = TRUE), 2),
+    restored_km2        = round(sum(restored_km2, na.rm = TRUE), 2)
+  ), by = .(Ns_reg, year)]
+  bii_summary <- merge(bii_summary, abn_reg_dt, by = c('Ns_reg', 'year'), all.x = TRUE)
+  bii_summary[is.na(total_abandoned_km2), total_abandoned_km2 := 0.0]
+  bii_summary[is.na(restored_km2), restored_km2 := 0.0]
 
   # Regional cSAR Summary
   setnames(csar_reg_dt, 'times', 'year', skip_absent = TRUE)
@@ -381,9 +349,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
 
   # 8. Export Cell Parquet and Multi-Band GeoTIFF Rasters (EPSG:3035)
   cell_parquet <- target_cell_parquet
-  if (file.exists(cell_parquet)) tryCatch(unlink(cell_parquet, force = TRUE), error = function(e) NULL)
   write_cell_tabular_data(cell_bio, cell_parquet)
-  tryCatch(Sys.chmod(cell_parquet, mode = "0666", use_umask = FALSE), error = function(e) NULL)
   cli_alert_success('Saved spatially explicit cell-level parquet: {basename(cell_parquet)}')
 
   raster_cols <- c(
@@ -398,19 +364,13 @@ run_act4cap_biodiversity_postprocess <- function(model,
   )
   avail_raster_cols <- intersect(raster_cols, names(cell_bio))
 
-  tifs <- tryCatch(
-    export_indicators_to_geotiff(
-      cell_dt = cell_bio,
-      indicator_cols = avail_raster_cols,
-      out_dir = bio_out_dir,
-      prefix = raster_prefix,
-      resolution = resolution,
-      gamble_dir = gamble_dir
-    ),
-    error = function(e) {
-      cli_alert_warning('GeoTIFF raster export skipped: {e$message}')
-      character(0)
-    }
+  tifs <- export_indicators_to_geotiff(
+    cell_dt = cell_bio,
+    indicator_cols = avail_raster_cols,
+    out_dir = bio_out_dir,
+    prefix = raster_prefix,
+    resolution = resolution,
+    gamble_dir = gamble_dir
   )
 
   # 9. Save Composite Metadata RDS
@@ -429,7 +389,6 @@ run_act4cap_biodiversity_postprocess <- function(model,
       trial             = is_trial,
       tag               = fn$tag,
       bio_dir           = bio_dir,
-      postmodel_mode    = postmodel_mode,
       has_act4cap_pkg   = has_pkg,
       has_master_map    = !is.null(master_map_file)
     )

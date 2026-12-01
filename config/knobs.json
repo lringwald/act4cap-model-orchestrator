@@ -60,7 +60,7 @@
       "label": "Macro Model Input File / Vintage",
       "enum": [
         "latest",
-        "20261021_GLOBIOM_comprehensive.csv",
+        "20261130_GLOBIOM_generic_output_383.csv",
         "20260916_compr_scens_merge.csv",
         "20260319_MAGNET_AgMIP_accelerator.csv",
         "20260305_MAGNET_AgMIP.csv",
@@ -357,10 +357,11 @@
       "label": "Cascade Engine Source Mode",
       "enum": [
         "live",
+        "vendored",
         "freeze",
         "snapshot"
       ],
-      "desc": "Code lineage and source mode: 'live' sources gamble-cascade and its submodules (cascade-core, gamble-core) from Git/GitHub; 'freeze' runs live and creates an immutable snapshot under 01_interimmodel/snapshots/<RUN_DATE>; 'snapshot' executes strictly from a frozen snapshot on persistent storage.",
+      "desc": "Code lineage and source mode: 'live' refreshes gamble-cascade and submodules from GitHub if reachable and records the resolved commit SHA in .resolved_provenance; 'vendored' strictly uses the container's pinned /app/vendor/gamble-cascade without network calls; 'freeze' runs live and writes an immutable snapshot under 01_interimmodel/snapshots/<RUN_DATE>; 'snapshot' executes strictly from a frozen snapshot on persistent storage.",
       "tasks": []
     },
     {
@@ -382,47 +383,12 @@
       "name": "BIODIVERSITY_LINK_DIR",
       "env": "BIODIVERSITY_LINK_DIR",
       "type": "string",
-      "default": "vendor/Biodiversity_Link",
-      "blank": "vendor/Biodiversity_Link",
+      "default": "vendor/ACT4CAPbiodiversity",
+      "blank": "vendor/ACT4CAPbiodiversity",
       "scope": "operational",
-      "label": "Biodiversity Link Repository Path",
-      "desc": "Path to the IIASA Biodiversity_Link codebase and input datasets (commit 6cc4443f24663622cbbae6f22dce5428bce6b50d).",
+      "label": "ACT4CAP Biodiversity Package Path",
+      "desc": "Path to the vendored ACT4CAPbiodiversity R package and datasets (used for BII, cSAR, abandonment/restoration age cohorts, and transition impact layers).",
       "tasks": [
-        "biodiversity",
-        "postprocess",
-        "all"
-      ]
-    },
-    {
-      "name": "BIODIVERSITY_MAPPING_FILE",
-      "env": "BIODIVERSITY_MAPPING_FILE",
-      "type": "string",
-      "default": "config/mapping_agmip_to_biodiversity_link.csv",
-      "blank": "config/mapping_agmip_to_biodiversity_link.csv",
-      "scope": "model",
-      "label": "AgMIP to Biodiversity Link Mapping Table",
-      "desc": "Path to CSV table defining the formal crosswalk between downscaled AgMIP land-use classes and IIASA Biodiversity Link categories (lc_type, lc_btc, lc_csar, bii_luclass_f, and bii_luclass_nf).",
-      "tasks": [
-        "biodiversity",
-        "postprocess",
-        "all"
-      ]
-    },
-    {
-      "name": "POSTMODEL_MODE",
-      "env": "POSTMODEL_MODE",
-      "type": "string",
-      "default": "full",
-      "blank": "full",
-      "scope": "model",
-      "label": "Post-Modelling Execution Mode",
-      "enum": [
-        "full",
-        "trial"
-      ],
-      "desc": "Execution mode for post-models: 'full' executes native simulation pipelines without heuristic fallbacks; 'trial' executes rapid verification proof.",
-      "tasks": [
-        "swat",
         "biodiversity",
         "postprocess",
         "all"

@@ -2,8 +2,6 @@
 .Rhistory
 .RData
 *.RData
-!vendor/Biodiversity_Link/Input/*.RData
-!vendor/Biodiversity_Link/*.RData
 !vendor/ACT4CAPbiodiversity/Data/*.rda
 !vendor/ACT4CAPbiodiversity/data/*.rda
 !vendor/ACT4CAPbiodiversity/
@@ -19,7 +17,6 @@ data/raw/
 *.parquet
 *.qs
 vendor/*
-!vendor/Biodiversity_Link/
 !vendor/ACT4CAPbiodiversity/
 !vendor/cascade-core/
 !vendor/gamble-cascade/

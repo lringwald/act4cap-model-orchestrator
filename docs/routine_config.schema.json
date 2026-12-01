@@ -33,7 +33,7 @@
         "title": "Macro Model Input File / Vintage",
         "description": "Macro Model Input File / Vintage -- Specific macro-economic data vintage to process from the model outputs folder. Select 'latest' to automatically detect the newest date vintage available, or choose a specific vintage from the dropdown menu.",
         "default": "latest",
-        "enum": ["latest", "20261021_GLOBIOM_comprehensive.csv", "20260916_compr_scens_merge.csv", "20260319_MAGNET_AgMIP_accelerator.csv", "20260305_MAGNET_AgMIP.csv", "20260221_MAGNET_AgMIP_accelerator.csv", "20251218_MAGNET_AgMIP_accelerator.csv", "CAPRI_act4cap27_results_20260518.csv", "CAPRI_act4cap27_results_20260415.csv", "CAPRI_act4cap27_results_20260413.csv"]
+        "enum": ["latest", "20261130_GLOBIOM_generic_output_383.csv", "20260916_compr_scens_merge.csv", "20260319_MAGNET_AgMIP_accelerator.csv", "20260305_MAGNET_AgMIP.csv", "20260221_MAGNET_AgMIP_accelerator.csv", "20251218_MAGNET_AgMIP_accelerator.csv", "CAPRI_act4cap27_results_20260518.csv", "CAPRI_act4cap27_results_20260415.csv", "CAPRI_act4cap27_results_20260413.csv"]
       },
       "CUSTOM_INPUT_FILE": {
         "type": "string",
@@ -46,7 +46,7 @@
         "title": "Precomputed Downscaling in Target Folder",
         "description": "Precomputed Downscaling in Target Folder -- Select an available pre-computed 10km downscaling output from the target folder (01_downscaling), or 'auto' to automatically match the selected macro model and scenario, or 'none' to force fresh spatial mediation.",
         "default": "auto",
-        "enum": ["auto", "DS_ACT4CAP_AgMIP_GLOBIOM_10km_TRIAL", "DS_ACT4CAP_AgMIP_GLOBIOM_10km_20261001", "DS_ACT4CAP_AgMIP_CAPRI_10km_20261001", "DS_ACT4CAP_AgMIP_MAGNET_10km_20261001", "DS_ACT4CAP_AgMIP_IMAGE_10km_20261001", "DS_ACT4CAP_AgMIP_CLUMONDO_10km_20261001", "none"]
+        "enum": ["auto", "DS_ACT4CAP_AgMIP_GLOBIOM_10km_20261001", "DS_ACT4CAP_AgMIP_CAPRI_10km_20261001", "DS_ACT4CAP_AgMIP_MAGNET_10km_20261001", "DS_ACT4CAP_AgMIP_IMAGE_10km_20261001", "DS_ACT4CAP_AgMIP_CLUMONDO_10km_20261001", "none"]
       },
       "POSTMODELS": {
         "type": "string",
@@ -186,10 +186,11 @@
       "CASCADE_ENGINE_SOURCE": {
         "type": "string",
         "title": "Cascade Engine Source Mode",
-        "description": "Cascade Engine Source Mode -- Code lineage and source mode: 'live' sources gamble-cascade and its submodules (cascade-core, gamble-core) from Git/GitHub; 'freeze' runs live and creates an immutable snapshot under 01_interimmodel/snapshots/<RUN_DATE>; 'snapshot' executes strictly from a frozen snapshot on persistent storage.",
+        "description": "Cascade Engine Source Mode -- Code lineage and source mode: 'live' refreshes gamble-cascade and submodules from GitHub if reachable and records the resolved commit SHA in .resolved_provenance; 'vendored' strictly uses the container's pinned /app/vendor/gamble-cascade without network calls; 'freeze' runs live and writes an immutable snapshot under 01_interimmodel/snapshots/<RUN_DATE>; 'snapshot' executes strictly from a frozen snapshot on persistent storage.",
         "default": "live",
         "enum": [
           "live",
+          "vendored",
           "freeze",
           "snapshot"
         ]
@@ -202,25 +203,9 @@
       },
       "BIODIVERSITY_LINK_DIR": {
         "type": "string",
-        "title": "Biodiversity Link Repository Path",
-        "description": "Biodiversity Link Repository Path -- Path to the IIASA Biodiversity_Link codebase and input datasets (commit 6cc4443f24663622cbbae6f22dce5428bce6b50d).",
-        "default": "vendor/Biodiversity_Link"
-      },
-      "BIODIVERSITY_MAPPING_FILE": {
-        "type": "string",
-        "title": "AgMIP to Biodiversity Link Mapping Table",
-        "description": "AgMIP to Biodiversity Link Mapping Table -- Path to CSV table defining the formal crosswalk between downscaled AgMIP land-use classes and IIASA Biodiversity Link categories (lc_type, lc_btc, lc_csar, bii_luclass_f, and bii_luclass_nf).",
-        "default": "config/mapping_agmip_to_biodiversity_link.csv"
-      },
-      "POSTMODEL_MODE": {
-        "type": "string",
-        "title": "Post-Modelling Execution Mode",
-        "description": "Post-Modelling Execution Mode -- Execution mode for post-models: 'full' executes native simulation pipelines without heuristic fallbacks; 'trial' executes rapid verification proof.",
-        "default": "full",
-        "enum": [
-          "full",
-          "trial"
-        ]
+        "title": "ACT4CAP Biodiversity Package Path",
+        "description": "ACT4CAP Biodiversity Package Path -- Path to the vendored ACT4CAPbiodiversity R package and datasets (used for BII, cSAR, abandonment/restoration age cohorts, and transition impact layers).",
+        "default": "vendor/ACT4CAPbiodiversity"
       }
     }
   }

@@ -29,10 +29,6 @@ get_param <- function(key, default = NULL) {
     cfg <- tryCatch(jsonlite::fromJSON('config/config.json'), error = function(e) list())
     if (!is.null(cfg[[key]])) return(as.character(cfg[[key]]))
   }
-  if (file.exists('config.json')) {
-    cfg <- tryCatch(jsonlite::fromJSON('config.json'), error = function(e) list())
-    if (!is.null(cfg[[key]])) return(as.character(cfg[[key]]))
-  }
   return(default)
 }
 
@@ -60,8 +56,6 @@ INPUT_DIR        <- get_param('INPUT_DIR', '00_inputs/macro_models')
 GAMBLE_DIR       <- get_param('CASCADING_GAMBLE_DIR', 'g:/My Drive/R/cascadinggamble-core')
 SWATPLUS_DIR     <- get_param('SWATPLUS_DIR', '/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus')
 BIODIVERSITY_DIR <- get_param('BIODIVERSITY_LINK_DIR', 'vendor/ACT4CAPbiodiversity')
-BIODIVERSITY_MAPPING_FILE <- get_param('BIODIVERSITY_MAPPING_FILE', 'config/mapping_agmip_to_biodiversity_link.csv')
-POSTMODEL_MODE   <- tolower(get_param('POSTMODEL_MODE', 'full'))
 CASCADE_ENGINE_SOURCE <- tolower(get_param('CASCADE_ENGINE_SOURCE', 'live'))
 
 # Auto-resolve working directory across cluster and Windows mount points
@@ -137,22 +131,12 @@ if (!is_accessible_dir(bio_dir_resolved)) {
   for (cand in c(
     'vendor/ACT4CAPbiodiversity',
     '/app/vendor/ACT4CAPbiodiversity',
-    '../ACT4CAPbiodiversity',
-    'vendor/Biodiversity_Link',
-    '/app/vendor/Biodiversity_Link',
-    'W:/enriched_with_bii'
+    '../ACT4CAPbiodiversity'
   )) {
     if (is_accessible_dir(cand)) {
       bio_dir_resolved <- cand
       break
     }
-  }
-}
-
-bio_map_resolved <- BIODIVERSITY_MAPPING_FILE
-if (!file.exists(bio_map_resolved)) {
-  for (cand in c('config/mapping_agmip_to_biodiversity_link.csv', file.path(bio_dir_resolved, 'mapping_agmip_to_biodiversity_link.csv'))) {
-    if (file.exists(cand)) { bio_map_resolved <- cand; break }
   }
 }
 
@@ -204,7 +188,15 @@ resolve_scenarios_for_model <- function(m_name, raw_tokens, default_scenarios, m
     if (tl == "biodiversity" && "biod" %in% avail) return("biod")
     tl
   }, character(1))
-  unique(unname(mapped))
+  mapped <- unique(unname(mapped))
+  invalid_sc <- setdiff(mapped, avail)
+  if (length(invalid_sc) > 0) {
+    stop(sprintf(
+      "Requested SCENARIO [%s] not found for model %s in %s. Available scenarios with LAND data: [%s]",
+      paste(invalid_sc, collapse = ", "), toupper(m_name), vintage_preview$name, paste(avail, collapse = ", ")
+    ), call. = FALSE)
+  }
+  mapped
 }
 
 job_grid_rows <- lapply(models_to_run, function(m) {
@@ -223,7 +215,7 @@ if (DOWNSCALE_OUTPUT != "auto") cli_alert_info('Downscale Output:  {DOWNSCALE_OU
 cli_alert_info('Scenario(s):       {paste(scenarios_to_run, collapse=", ")}')
 cli_alert_info('Spatial Mediator:  Cascade Interface [{gamble_dir_resolved}]')
 cli_alert_info('Subprocess Models: POSTMODELS={POSTMODELS} -> Water(SWAT+)={fifelse(run_swat_active, "ON", "OFF")}, Biodiversity={fifelse(run_bio_active, "ON", "OFF")}')
-cli_alert_info('Post-Model Mode:   {toupper(POSTMODEL_MODE)}')
+cli_alert_info('Cascade Source:    {CASCADE_ENGINE_SOURCE}')
 cli_alert_info('Grid Resolution:   {RESOLUTION}')
 cli_alert_info('Version Date:      {fifelse(nzchar(RUN_DATE) && RUN_DATE != "today", RUN_DATE, paste0(format(Sys.Date(), "%Y%m%d"), " (today)"))}')
 if (nzchar(VERSION_TAG) && VERSION_TAG != "auto" && VERSION_TAG != "none") cli_alert_info('Custom Version Tag: {VERSION_TAG}')
@@ -235,7 +227,10 @@ cli_alert_info('Agent Rules:       agent-rules-hub (active & synced from https:/
 if (!dir.exists(work_dir_resolved)) {
   ok <- tryCatch({ dir.create(work_dir_resolved, recursive = TRUE); TRUE }, error = function(e) FALSE)
   if (!ok) {
-    cli_alert_warning("WORK_DIR {WORK_DIR} cannot be created. Falling back to local workspace.")
+    if (.Platform$OS.type != "windows") {
+      stop(sprintf("WORK_DIR '%s' does not exist and cannot be created; refusing to write to ephemeral container directory.", WORK_DIR), call. = FALSE)
+    }
+    cli_alert_warning("WORK_DIR {WORK_DIR} cannot be created on Windows. Using local workspace outputs.")
     work_dir_resolved <- "."
   }
 }
@@ -317,7 +312,6 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
       downscale_outputs = downscale_res,
       out_dir = out_path,
       swat_dir = swat_dir_resolved,
-      postmodel_mode = POSTMODEL_MODE,
       trial = TRIAL,
       force = FORCE,
       ncores = cores,
@@ -331,6 +325,9 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
   
   bio_res <- NULL
   if ((TASK %in% c('biodiversity', 'postprocess', 'all', 'trial')) && run_bio_active) {
+    if (!is_accessible_dir(bio_dir_resolved)) {
+      stop(sprintf("ACT4CAPbiodiversity directory not found ('%s').", bio_dir_resolved), call. = FALSE)
+    }
     cli::cli_alert_info('  [Step 2B] Executing Biodiversity Link for {toupper(m)} ({sc})...')
     bio_res <- run_act4cap_biodiversity_postprocess(
       model = m,
@@ -338,8 +335,6 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
       downscale_outputs = downscale_res,
       out_dir = out_path,
       bio_dir = bio_dir_resolved,
-      mapping_file = bio_map_resolved,
-      postmodel_mode = POSTMODEL_MODE,
       trial = TRIAL,
       force = FORCE,
       ncores = cores,

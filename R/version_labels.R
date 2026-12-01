@@ -25,6 +25,28 @@ suppressPackageStartupMessages({
   if (requireNamespace('jsonlite', quietly = TRUE)) library(jsonlite)
 })
 
+is_accessible_dir <- function(path) {
+  if (is.null(path) || !nzchar(path)) return(FALSE)
+  if (.Platform$OS.type == "windows" && grepl("^[TWQ]:", path, ignore.case = TRUE)) {
+    return(FALSE)
+  }
+  dir.exists(path)
+}
+
+resolve_macro_output_name <- function(macro_output = NULL, downscale_outputs = NULL) {
+  if (!is.null(macro_output) && nzchar(macro_output)) return(macro_output)
+  if (!is.null(downscale_outputs$input_vintage$name) && nzchar(downscale_outputs$input_vintage$name)) {
+    return(downscale_outputs$input_vintage$name)
+  }
+  if (!is.null(downscale_outputs$source_name) && nzchar(downscale_outputs$source_name)) {
+    return(downscale_outputs$source_name)
+  }
+  if (!is.null(downscale_outputs$lu_file) && nzchar(downscale_outputs$lu_file)) {
+    return(basename(downscale_outputs$lu_file))
+  }
+  stop("Cannot resolve macro_output_name: neither macro_output nor downscale_outputs provenance was provided.")
+}
+
 clean_token <- function(x) {
   if (is.null(x) || !nzchar(x)) return("")
   # Strip extensions
@@ -170,104 +192,76 @@ construct_job_dir <- function(out_dir = "outputs",
 }
 
 # --- IO helpers enforcing standard file formats -------------------------------
+atomic_replace_file <- function(tmp_path, target_path) {
+  tryCatch(Sys.chmod(tmp_path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
+  if (file.exists(target_path)) {
+    tryCatch(unlink(target_path, force = TRUE), error = function(e) NULL)
+  }
+  renamed <- isTRUE(suppressWarnings(file.rename(tmp_path, target_path)))
+  if (!renamed) {
+    copied <- isTRUE(suppressWarnings(file.copy(tmp_path, target_path, overwrite = TRUE)))
+    if (copied && file.exists(target_path)) {
+      tryCatch(unlink(tmp_path, force = TRUE), error = function(e) NULL)
+      renamed <- TRUE
+    }
+  }
+  if (!renamed || !file.exists(target_path)) {
+    tryCatch(unlink(tmp_path, force = TRUE), error = function(e) NULL)
+    return(FALSE)
+  }
+  tryCatch(Sys.chmod(target_path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
+  TRUE
+}
+
 safe_fwrite <- function(dt, path) {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  if (file.exists(path)) tryCatch(unlink(path, force = TRUE), error = function(e) NULL)
-
-  # Try direct fwrite
-  res <- tryCatch({
-    data.table::fwrite(dt, path)
-    tryCatch(Sys.chmod(path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-    TRUE
-  }, error = function(e) FALSE)
-
-  if (!res) {
-    # If direct open/write failed (e.g. EPERM on existing file owned by another GID), write to PID temp and replace
-    tmp_path <- file.path(dirname(path), sprintf(".tmp_%s_%s", Sys.getpid(), basename(path)))
-    tryCatch({
-      data.table::fwrite(dt, tmp_path)
-      tryCatch(Sys.chmod(tmp_path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      renamed <- file.rename(tmp_path, path)
-      if (!renamed) {
-        alt_path <- file.path(dirname(path), sprintf("%s_%s.csv", tools::file_path_sans_ext(basename(path)), Sys.getpid()))
-        file.rename(tmp_path, alt_path)
-        tryCatch(Sys.chmod(alt_path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      } else {
-        tryCatch(Sys.chmod(path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      }
-      TRUE
-    }, error = function(e2) {
-      cli::cli_alert_warning('Could not overwrite {basename(path)} ({e2$message})')
-      FALSE
-    })
+  tmp_path <- file.path(dirname(path), sprintf(".tmp_%s_%s", Sys.getpid(), basename(path)))
+  ok <- tryCatch({
+    data.table::fwrite(dt, tmp_path)
+    atomic_replace_file(tmp_path, path)
+  }, error = function(e) {
+    tryCatch(unlink(tmp_path, force = TRUE), error = function(e2) NULL)
+    stop(sprintf("Failed to write CSV output to %s: %s", path, conditionMessage(e)), call. = FALSE)
+  })
+  if (!isTRUE(ok)) {
+    stop(sprintf("Failed to write CSV output to %s", path), call. = FALSE)
   }
+  invisible(TRUE)
 }
 
 safe_saveRDS <- function(object, file, ...) {
   dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
-  if (file.exists(file)) tryCatch(unlink(file, force = TRUE), error = function(e) NULL)
-
-  res <- tryCatch({
-    saveRDS(object, file, ...)
-    tryCatch(Sys.chmod(file, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-    TRUE
-  }, error = function(e) FALSE)
-
-  if (!res) {
-    # If direct saveRDS failed due to EPERM on existing file owned by another GID:
-    tmp_file <- file.path(dirname(file), sprintf(".tmp_%s_%s", Sys.getpid(), basename(file)))
-    tryCatch({
-      saveRDS(object, tmp_file, ...)
-      tryCatch(Sys.chmod(tmp_file, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      renamed <- file.rename(tmp_file, file)
-      if (!renamed) {
-        alt_file <- file.path(dirname(file), sprintf("%s_%s.rds", tools::file_path_sans_ext(basename(file)), Sys.getpid()))
-        file.rename(tmp_file, alt_file)
-        tryCatch(Sys.chmod(alt_file, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-        cli::cli_alert_warning('Could not overwrite {basename(file)}; saved with pid suffix {basename(alt_file)}')
-      } else {
-        tryCatch(Sys.chmod(file, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      }
-      TRUE
-    }, error = function(e2) {
-      cli::cli_alert_warning('Could not overwrite {basename(file)} ({e2$message}); saving with pid suffix')
-      alt_file <- file.path(dirname(file), sprintf("%s_%s.rds", tools::file_path_sans_ext(basename(file)), Sys.getpid()))
-      tryCatch(saveRDS(object, alt_file, ...), error = function(e3) NULL)
-      TRUE
-    })
+  tmp_file <- file.path(dirname(file), sprintf(".tmp_%s_%s", Sys.getpid(), basename(file)))
+  ok <- tryCatch({
+    saveRDS(object, tmp_file, ...)
+    atomic_replace_file(tmp_file, file)
+  }, error = function(e) {
+    tryCatch(unlink(tmp_file, force = TRUE), error = function(e2) NULL)
+    stop(sprintf("Failed to write RDS output to %s: %s", file, conditionMessage(e)), call. = FALSE)
+  })
+  if (!isTRUE(ok)) {
+    stop(sprintf("Failed to write RDS output to %s", file), call. = FALSE)
   }
+  invisible(TRUE)
 }
 
 write_cell_tabular_data <- function(dt, parquet_path) {
-  dir.create(dirname(parquet_path), recursive = TRUE, showWarnings = FALSE)
-  if (file.exists(parquet_path)) tryCatch(unlink(parquet_path, force = TRUE), error = function(e) NULL)
-  if (requireNamespace("arrow", quietly = TRUE)) {
-    written <- tryCatch({
-      arrow::write_parquet(as.data.frame(dt), parquet_path, compression = "snappy")
-      tryCatch(Sys.chmod(parquet_path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      TRUE
-    }, error = function(e) FALSE)
-
-    if (!written) {
-      tmp_p <- file.path(dirname(parquet_path), sprintf(".tmp_%s_%s", Sys.getpid(), basename(parquet_path)))
-      arrow::write_parquet(as.data.frame(dt), tmp_p, compression = "snappy")
-      tryCatch(Sys.chmod(tmp_p, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      renamed <- file.rename(tmp_p, parquet_path)
-      if (!renamed) {
-        alt_p <- file.path(dirname(parquet_path), sprintf("%s_%s.parquet", tools::file_path_sans_ext(basename(parquet_path)), Sys.getpid()))
-        file.rename(tmp_p, alt_p)
-        tryCatch(Sys.chmod(alt_p, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-        parquet_path <- alt_p
-      } else {
-        tryCatch(Sys.chmod(parquet_path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      }
-    }
-    return(parquet_path)
+  if (!requireNamespace("arrow", quietly = TRUE)) {
+    stop("Package 'arrow' is required to write Parquet cell tables; CSV fallback is prohibited.", call. = FALSE)
   }
-  # Fallback to CSV if arrow is unavailable
-  csv_path <- sub("\\.parquet$", ".csv", parquet_path)
-  safe_fwrite(dt, csv_path)
-  csv_path
+  dir.create(dirname(parquet_path), recursive = TRUE, showWarnings = FALSE)
+  tmp_p <- file.path(dirname(parquet_path), sprintf(".tmp_%s_%s", Sys.getpid(), basename(parquet_path)))
+  ok <- tryCatch({
+    arrow::write_parquet(as.data.frame(dt), tmp_p, compression = "snappy")
+    atomic_replace_file(tmp_p, parquet_path)
+  }, error = function(e) {
+    tryCatch(unlink(tmp_p, force = TRUE), error = function(e2) NULL)
+    stop(sprintf("Failed to write Parquet cell table to %s: %s", parquet_path, conditionMessage(e)), call. = FALSE)
+  })
+  if (!isTRUE(ok)) {
+    stop(sprintf("Failed to write Parquet cell table to %s", parquet_path), call. = FALSE)
+  }
+  parquet_path
 }
 
 stage_remote_file_to_local <- function(file_path) {
@@ -295,11 +289,12 @@ safe_fread <- function(file_path, ...) {
 
 read_cell_tabular_data <- function(file_path, nrows = Inf) {
   if (grepl("\\.parquet$", file_path, ignore.case = TRUE)) {
-    if (requireNamespace("arrow", quietly = TRUE)) {
-      dt <- data.table::as.data.table(arrow::read_parquet(file_path, memory_map = FALSE))
-      if (is.finite(nrows) && nrows < nrow(dt)) dt <- dt[seq_len(nrows)]
-      return(dt)
+    if (!requireNamespace("arrow", quietly = TRUE)) {
+      stop("Package 'arrow' is required to read Parquet cell tables.", call. = FALSE)
     }
+    dt <- data.table::as.data.table(arrow::read_parquet(file_path, memory_map = FALSE))
+    if (is.finite(nrows) && nrows < nrow(dt)) dt <- dt[seq_len(nrows)]
+    return(dt)
   }
   safe_fread(file_path, nrows = nrows)
 }

@@ -12,11 +12,29 @@ suppressPackageStartupMessages({
   if (requireNamespace('terra', quietly = TRUE)) library(terra)
 })
 
+if (!exists('is_accessible_dir')) {
+  if (file.exists('R/version_labels.R')) source('R/version_labels.R')
+}
+
 normalize_grid_resolution <- function(resolution = '10km') {
-  if (is.null(resolution) || !nzchar(as.character(resolution))) return('10km')
-  res_num <- suppressWarnings(as.integer(gsub('[^0-9]', '', as.character(resolution))))
   supported <- c(1L, 2L, 3L, 4L, 5L, 10L, 20L, 30L, 40L, 50L, 100L, 200L)
-  if (is.na(res_num) || !(res_num %in% supported)) res_num <- 10L
+  if (is.null(resolution) || length(resolution) != 1L || !nzchar(trimws(as.character(resolution)))) {
+    stop("Grid resolution cannot be empty.", call. = FALSE)
+  }
+  raw_res <- trimws(tolower(as.character(resolution)))
+  if (!grepl("^[0-9]+(km)?$", raw_res)) {
+    stop(sprintf(
+      "Invalid grid resolution '%s'. Supported EEA resolutions: %s",
+      as.character(resolution), paste0(supported, "km", collapse = ", ")
+    ), call. = FALSE)
+  }
+  res_num <- suppressWarnings(as.integer(sub("km$", "", raw_res)))
+  if (is.na(res_num) || !(res_num %in% supported)) {
+    stop(sprintf(
+      "Unsupported grid resolution '%s'. Supported EEA resolutions: %s",
+      as.character(resolution), paste0(supported, "km", collapse = ", ")
+    ), call. = FALSE)
+  }
   paste0(res_num, 'km')
 }
 
@@ -25,7 +43,7 @@ find_master_grid_parquet <- function(gamble_dir = NULL) {
   # 1. Direct check if gamble_dir is provided
   if (!is.null(gamble_dir) && nzchar(gamble_dir)) {
     aux_d <- file.path(gamble_dir, 'data', 'aux_files')
-    if (dir.exists(aux_d)) {
+    if (is_accessible_dir(aux_d)) {
       found <- list.files(aux_d, pattern = 'one_kmID_master_mapping_.*\\.parquet$', full.names = TRUE)
       if (length(found) > 0) return(sort(found, decreasing = TRUE)[1])
     }
@@ -35,7 +53,6 @@ find_master_grid_parquet <- function(gamble_dir = NULL) {
     if (nzchar(Sys.getenv('CASCADING_GAMBLE_DIR', ''))) file.path(Sys.getenv('CASCADING_GAMBLE_DIR'), 'data', 'aux_files'),
     '/tmp/gamble-cascade-live/data/aux_files',
     '/mnt/wdrv/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade/data/aux_files',
-    '/mnt/wdrv/ACT4CAP-model-pipeline/01_inputs/gamble-cascade-data/data/downscaling/auxiliary',
     'g:/My Drive/R/cascadinggamble-core/data/aux_files',
     '../cascadinggamble-core/data/aux_files',
     'data/aux_files',
@@ -44,7 +61,7 @@ find_master_grid_parquet <- function(gamble_dir = NULL) {
     'W:/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade/data/aux_files'
   )
   for (cd in cands) {
-    if (!is.null(cd) && nzchar(cd) && dir.exists(cd)) {
+    if (!is.null(cd) && nzchar(cd) && is_accessible_dir(cd)) {
       found <- list.files(cd, pattern = 'one_kmID_master_mapping_.*\\.parquet$', full.names = TRUE)
       if (length(found) > 0) return(sort(found, decreasing = TRUE)[1])
     }
@@ -65,14 +82,12 @@ load_master_grid_lookup <- function(resolution = '10km', gamble_dir = NULL) {
 
   latest_pq <- find_master_grid_parquet(gamble_dir)
   if (is.null(latest_pq)) {
-    cli::cli_alert_warning('Master grid mapping parquet not found. Spatial GeoTIFF export unavailable.')
-    return(NULL)
+    stop('Master grid mapping parquet (one_kmID_master_mapping_*.parquet) not found. Spatial GeoTIFF export cannot proceed.', call. = FALSE)
   }
   cli::cli_alert_info('Building {res_label} grid lookup from {basename(latest_pq)}...')
 
   if (!requireNamespace('arrow', quietly = TRUE)) {
-    cli::cli_alert_warning('arrow package required to read master grid mapping.')
-    return(NULL)
+    stop('Package arrow is required to read master grid mapping parquet.', call. = FALSE)
   }
 
   mg <- as.data.table(arrow::read_parquet(
@@ -94,74 +109,20 @@ load_master_grid_lookup <- function(resolution = '10km', gamble_dir = NULL) {
   return(mg_u)
 }
 
-# -----------------------------------------------------------------------------
-# Spatial bridge: maps grid cell IDs (EEA_<res>ID, default EEA_10kmID) to
-# GLOBIOM SimUID for Biodiversity Link (forest_share.RData, ecoregions_share.RData)
-# -----------------------------------------------------------------------------
-load_master_simuid_bridge <- function(resolution = '10km', gamble_dir = NULL) {
-  res_label <- normalize_grid_resolution(resolution)
-  id_col <- paste0('EEA_', res_label, 'ID')
-  tmp_cache <- file.path(tempdir(), sprintf('master_simuid_%s_bridge.rds', res_label))
-  if (file.exists(tmp_cache)) return(readRDS(tmp_cache))
-
-  latest_pq <- find_master_grid_parquet(gamble_dir)
-  if (is.null(latest_pq) || !requireNamespace('arrow', quietly = TRUE)) return(NULL)
-
-  mg <- tryCatch({
-    as.data.table(arrow::read_parquet(latest_pq, col_select = c(id_col, 'GLOB_SimUID'), memory_map = FALSE))
-  }, error = function(e) NULL)
-  if (is.null(mg) || nrow(mg) == 0) return(NULL)
-
-  setnames(mg, id_col, 'ns')
-  mg <- mg[!is.na(ns) & ns > 0]
-  mg[, sim_char := as.character(GLOB_SimUID)]
-  mg[, simu := suppressWarnings(as.integer(sub('^GLOB_', '', sim_char)))]
-  mg <- mg[!is.na(simu) & simu > 0]
-  if (nrow(mg) == 0) return(NULL)
-
-  # Compute 1km sub-pixel area weights per (ns, SimUID)
-  bridge <- mg[, .(sub_count = .N), by = .(ns = as.character(ns), SimUID = simu)]
-  bridge[, simu_weight := sub_count / sum(sub_count), by = ns]
-  bridge[, sub_count := NULL]
-
-  tryCatch(saveRDS(bridge, tmp_cache), error = function(e) NULL)
-  return(bridge)
-}
-
-# Backward-compatible wrapper
-load_master_grid_10km_lookup <- function(gamble_dir = NULL, resolution = '10km') {
-  load_master_grid_lookup(resolution = resolution, gamble_dir = gamble_dir)
-}
-
 safe_writeRaster <- function(r, path, ...) {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  if (file.exists(path)) tryCatch(unlink(path, force = TRUE), error = function(e) NULL)
-
+  tmp_path <- file.path(dirname(path), sprintf(".tmp_%s_%s", Sys.getpid(), basename(path)))
   ok <- tryCatch({
-    terra::writeRaster(r, path, overwrite = TRUE, ...)
-    tryCatch(Sys.chmod(path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-    TRUE
-  }, error = function(e) FALSE)
-
-  if (!ok) {
-    tmp_path <- file.path(dirname(path), sprintf(".tmp_%s_%s", Sys.getpid(), basename(path)))
-    tryCatch({
-      terra::writeRaster(r, tmp_path, overwrite = TRUE, ...)
-      tryCatch(Sys.chmod(tmp_path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      renamed <- file.rename(tmp_path, path)
-      if (!renamed) {
-        alt_path <- file.path(dirname(path), sprintf("%s_%s.tif", tools::file_path_sans_ext(basename(path)), Sys.getpid()))
-        file.rename(tmp_path, alt_path)
-        tryCatch(Sys.chmod(alt_path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-        path <- alt_path
-      } else {
-        tryCatch(Sys.chmod(path, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      }
-      TRUE
-    }, error = function(e2) {
-      FALSE
-    })
+    terra::writeRaster(r, tmp_path, overwrite = TRUE, ...)
+    atomic_replace_file(tmp_path, path)
+  }, error = function(e) {
+    tryCatch(unlink(tmp_path, force = TRUE), error = function(e2) NULL)
+    stop(sprintf("Failed to write GeoTIFF raster to %s: %s", path, conditionMessage(e)), call. = FALSE)
+  })
+  if (!isTRUE(ok)) {
+    stop(sprintf("Failed to write GeoTIFF raster to %s", path), call. = FALSE)
   }
+  invisible(TRUE)
 }
 
 export_indicators_to_geotiff <- function(cell_dt,
@@ -172,17 +133,20 @@ export_indicators_to_geotiff <- function(cell_dt,
                                          gamble_dir = NULL,
                                          resolution = '10km') {
   if (!requireNamespace('terra', quietly = TRUE)) {
-    cli::cli_alert_warning('Package terra not available; skipping GeoTIFF export.')
-    return(character(0))
+    stop('Package terra is required for GeoTIFF export.', call. = FALSE)
   }
 
-  if (is.null(cell_dt) || nrow(cell_dt) == 0) return(character(0))
+  if (is.null(cell_dt) || nrow(cell_dt) == 0) {
+    stop('Cannot export GeoTIFFs from an empty cell table.', call. = FALSE)
+  }
 
   res_label <- normalize_grid_resolution(resolution)
   id_col <- paste0('EEA_', res_label, 'ID')
 
   lookup <- load_master_grid_lookup(resolution = res_label, gamble_dir = gamble_dir)
-  if (is.null(lookup)) return(character(0))
+  if (is.null(lookup)) {
+    stop('Master grid lookup parquet could not be resolved; GeoTIFF export aborted.', call. = FALSE)
+  }
 
   raster_dir <- file.path(out_dir, 'rasters')
   if (!dir.exists(raster_dir)) dir.create(raster_dir, recursive = TRUE)
@@ -196,12 +160,13 @@ export_indicators_to_geotiff <- function(cell_dt,
     }
   }
   if (!('ns' %in% names(dt))) {
-    cli::cli_alert_warning('Cell table lacks spatial identifier (ns / {id_col}); skipping GeoTIFF export.')
-    return(character(0))
+    stop(sprintf("Cell table lacks spatial identifier ('ns' / '%s').", id_col), call. = FALSE)
   }
 
   target_years <- if (is.null(years)) sort(unique(dt$year)) else intersect(years, unique(dt$year))
-  if (length(target_years) == 0) target_years <- sort(unique(dt$year))
+  if (length(target_years) == 0) {
+    stop('No matching simulation years found in cell table for GeoTIFF export.', call. = FALSE)
+  }
 
   created_tifs <- character(0)
 
@@ -209,14 +174,12 @@ export_indicators_to_geotiff <- function(cell_dt,
     dt_yr <- dt[year == yr]
     if (nrow(dt_yr) == 0) next
 
-    # Check if aggregation per cell is needed (e.g. if multiple land use classes per cell)
-    has_dups <- anyDuplicated(dt_yr$ns) > 0
-    if (has_dups) {
-      agg_expr <- parse(text = sprintf(
-        "list(%s)",
-        paste(sprintf("%s = mean(%s, na.rm = TRUE)", indicator_cols, indicator_cols), collapse = ", ")
-      ))
-      dt_yr <- dt_yr[, eval(agg_expr), by = ns]
+    # Enforce unique spatial cell keys before rasterization
+    if (anyDuplicated(dt_yr$ns) > 0) {
+      stop(sprintf(
+        "Duplicate grid cell IDs (ns) found for year %s (%d duplicates); keys (ns, year) must be unique before rasterization.",
+        yr, sum(duplicated(dt_yr$ns))
+      ), call. = FALSE)
     }
 
     # Merge with master grid for the requested resolution

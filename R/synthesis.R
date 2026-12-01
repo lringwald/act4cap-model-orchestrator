@@ -17,6 +17,46 @@ suppressPackageStartupMessages({
 if (!exists('construct_act4cap_output_filenames')) {
   if (file.exists('R/version_labels.R')) source('R/version_labels.R')
 }
+if (!exists('find_master_grid_parquet')) {
+  if (file.exists('R/spatial_raster_export.R')) source('R/spatial_raster_export.R')
+}
+
+resolve_git_provenance <- function(gamble_dir = NULL) {
+  orch_build_id <- if (file.exists('.build_id')) {
+    trimws(paste(readLines('.build_id', warn = FALSE), collapse = ''))
+  } else {
+    tryCatch(trimws(system('git rev-parse --short HEAD', intern = TRUE)[1]), error = function(e) 'unknown')
+  }
+  if (is.null(orch_build_id) || is.na(orch_build_id) || !nzchar(orch_build_id)) orch_build_id <- 'unknown'
+
+  gc_prov <- 'vendored_or_local'
+  if (!is.null(gamble_dir) && nzchar(gamble_dir)) {
+    prov_file <- file.path(gamble_dir, '.resolved_provenance')
+    if (file.exists(prov_file)) {
+      gc_prov <- trimws(paste(readLines(prov_file, warn = FALSE), collapse = ''))
+    } else if (dir.exists(file.path(gamble_dir, '.git'))) {
+      git_sha <- tryCatch(
+        trimws(system(sprintf('git -C "%s" rev-parse --short HEAD', gamble_dir), intern = TRUE)[1]),
+        error = function(e) ''
+      )
+      if (!is.null(git_sha) && !is.na(git_sha) && nzchar(git_sha)) gc_prov <- paste0('git:', git_sha)
+    }
+  }
+
+  bio_ver <- if (requireNamespace('ACT4CAPbiodiversity', quietly = TRUE)) {
+    as.character(utils::packageVersion('ACT4CAPbiodiversity'))
+  } else {
+    'not_loaded'
+  }
+
+  list(
+    orchestrator_build_id       = orch_build_id,
+    gamble_cascade_dir          = gamble_dir,
+    gamble_cascade_provenance   = gc_prov,
+    cascade_engine_source       = Sys.getenv('CASCADE_ENGINE_SOURCE', 'live'),
+    act4cap_biodiversity_version = bio_ver
+  )
+}
 
 synthesize_act4cap_results <- function(model,
                                        scenario,
@@ -32,16 +72,9 @@ synthesize_act4cap_results <- function(model,
                                        trial = FALSE,
                                        gamble_dir = NULL,
                                        ...) {
+  is_trial <- isTRUE(trial) || identical(trial, '1') || identical(trial, 1L)
   # Resolve macro model output name / vintage
-  macro_out_name <- if (!is.null(macro_output) && nzchar(macro_output)) {
-    macro_output
-  } else if (!is.null(downscale_res$input_vintage$name)) {
-    downscale_res$input_vintage$name
-  } else if (!is.null(downscale_res$source_name)) {
-    downscale_res$source_name
-  } else {
-    basename(downscale_res$lu_csv)
-  }
+  macro_out_name <- resolve_macro_output_name(macro_output, downscale_res)
 
   fn <- construct_act4cap_output_filenames(
     model = model,
@@ -50,7 +83,7 @@ synthesize_act4cap_results <- function(model,
     downscale_csv = downscale_res$lu_csv,
     resolution = resolution,
     date = run_date,
-    trial = trial,
+    trial = is_trial,
     custom_tag = version_tag,
     out_dir = out_dir
   )
@@ -94,7 +127,7 @@ synthesize_act4cap_results <- function(model,
   }
 
   if (nrow(bii_dt) > 0) {
-    keep_cols <- c('Ns_reg', 'year', 'bii_overall_index', 'bii_prod_weighted', 'primary_forest_km2', 'managed_forest_km2', 'arable_cropland_km2', 'grassland_km2')
+    keep_cols <- c('Ns_reg', 'year', 'bii_overall_index', 'bii_prod_weighted', 'total_abandoned_km2', 'restored_km2')
     keep_cols <- intersect(keep_cols, names(bii_dt))
     bii_sub <- bii_dt[, ..keep_cols]
     if (nrow(synth_dt) > 0) {
@@ -137,6 +170,14 @@ synthesize_act4cap_results <- function(model,
   cli_alert_success('Saved integrated multi-pillar synthesis CSV: {basename(synth_csv)} ({nrow(synth_dt)} records)')
 
   # 4. Generate structured run manifest
+  macro_input_path <- if (!is.null(downscale_res$input_vintage$path)) downscale_res$input_vintage$path else NULL
+  macro_input_bytes <- if (!is.null(macro_input_path) && file.exists(macro_input_path)) {
+    file.info(macro_input_path)$size
+  } else {
+    NA_real_
+  }
+  master_grid_pq <- if (exists('find_master_grid_parquet')) find_master_grid_parquet(gamble_dir) else NULL
+
   manifest <- list(
     tag                  = fn$tag,
     model                = toupper(model),
@@ -144,9 +185,19 @@ synthesize_act4cap_results <- function(model,
     macro_input_file     = macro_out_name,
     downscale_file       = downscale_name,
     resolution           = resolution,
-    execution_mode       = if (trial) "TRIAL" else "PRODUCTION",
+    execution_mode       = if (is_trial) "TRIAL" else "PRODUCTION",
     timestamp_utc        = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
     job_directory        = fn$job_dir,
+    code_lineage         = resolve_git_provenance(gamble_dir),
+    inputs_provenance    = list(
+      macro_input_file       = macro_out_name,
+      macro_input_path       = macro_input_path,
+      macro_input_bytes      = macro_input_bytes,
+      downscale_lu_file      = downscale_path,
+      downscale_luc_file     = downscale_res$luc_file,
+      master_grid_parquet    = master_grid_pq,
+      swat_simulation_source = swat_res$simulation_source
+    ),
     artifacts = list(
       synthesis = list(
         unified_csv = synth_csv,
@@ -166,22 +217,29 @@ synthesize_act4cap_results <- function(model,
         rasters_count = length(bio_res$rasters)
       ),
       downscaling = list(
-        dir_path      = downscale_res$out_folder,
-        lu_file       = downscale_path
-      ),
-      gamble_cascade = list(
-        dir_path      = downscale_res$out_folder,
-        lu_file       = downscale_path
+        dir_path = downscale_res$out_folder,
+        lu_file  = downscale_path,
+        luc_file = downscale_res$luc_file
       )
     )
   )
 
-  tryCatch({
-    if (requireNamespace('jsonlite', quietly = TRUE)) {
-      jsonlite::write_json(manifest, manifest_file, pretty = TRUE, auto_unbox = TRUE)
-      cli_alert_success('Saved run manifest: {basename(manifest_file)}')
-    }
-  }, error = function(e) NULL)
+  if (!requireNamespace('jsonlite', quietly = TRUE)) {
+    stop("Package 'jsonlite' is required to write run manifest.", call. = FALSE)
+  }
+  tmp_manifest <- file.path(dirname(manifest_file), sprintf(".tmp_%s_%s", Sys.getpid(), basename(manifest_file)))
+  manifest_ok <- tryCatch({
+    dir.create(dirname(manifest_file), recursive = TRUE, showWarnings = FALSE)
+    jsonlite::write_json(manifest, tmp_manifest, pretty = TRUE, auto_unbox = TRUE)
+    atomic_replace_file(tmp_manifest, manifest_file)
+  }, error = function(e) {
+    tryCatch(unlink(tmp_manifest, force = TRUE), error = function(e2) NULL)
+    stop(sprintf("Failed to write run manifest '%s': %s", manifest_file, conditionMessage(e)), call. = FALSE)
+  })
+  if (!isTRUE(manifest_ok) || !file.exists(manifest_file)) {
+    stop(sprintf("Failed to persist run manifest '%s'.", manifest_file), call. = FALSE)
+  }
+  cli_alert_success('Saved run manifest: {basename(manifest_file)}')
 
   # 5. Generate human-readable RUN_PROVENANCE.md in job directory
   prov_md <- file.path(fn$job_dir, "RUN_PROVENANCE.md")
@@ -193,7 +251,7 @@ synthesize_act4cap_results <- function(model,
     sprintf("- **Macro Input File:** `%s`", macro_out_name),
     sprintf("- **Downscaled Land Use:** `%s`", downscale_name),
     sprintf("- **Resolution:** %s", resolution),
-    sprintf("- **Execution Mode:** %s", if (trial) "TRIAL" else "PRODUCTION"),
+    sprintf("- **Execution Mode:** %s", if (is_trial) "TRIAL" else "PRODUCTION"),
     sprintf("- **Run Date:** %s", if (!is.null(run_date) && nzchar(run_date)) run_date else format(Sys.Date(), "%Y%m%d")),
     sprintf("- **Timestamp (UTC):** %s", format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
     "",
@@ -206,8 +264,18 @@ synthesize_act4cap_results <- function(model,
     if (!is.null(bio_res$csar_csv)) sprintf("- **Biodiversity Link cSAR:** `biodiversity/%s`", basename(bio_res$csar_csv)) else NULL,
     if (!is.null(bio_res$cell_parquet)) sprintf("- **Biodiversity Link Cell Data (Parquet):** `biodiversity/%s`", basename(bio_res$cell_parquet)) else NULL
   )
-  prov_lines <- prov_lines[!vapply(prov_lines, is.null, logical(1))]
-  tryCatch(writeLines(unlist(prov_lines), prov_md), error = function(e) NULL)
+  prov_lines <- unlist(prov_lines[!vapply(prov_lines, is.null, logical(1))])
+  tmp_prov <- file.path(dirname(prov_md), sprintf(".tmp_%s_%s", Sys.getpid(), basename(prov_md)))
+  prov_ok <- tryCatch({
+    writeLines(prov_lines, tmp_prov)
+    atomic_replace_file(tmp_prov, prov_md)
+  }, error = function(e) {
+    tryCatch(unlink(tmp_prov, force = TRUE), error = function(e2) NULL)
+    stop(sprintf("Failed to write RUN_PROVENANCE.md '%s': %s", prov_md, conditionMessage(e)), call. = FALSE)
+  })
+  if (!isTRUE(prov_ok) || !file.exists(prov_md)) {
+    stop(sprintf("Failed to persist RUN_PROVENANCE.md '%s'.", prov_md), call. = FALSE)
+  }
 
   # 6. Maintain cumulative central registry index (outputs/synthesis/runs_index.csv)
   index_file <- file.path(central_dir, "runs_index.csv")

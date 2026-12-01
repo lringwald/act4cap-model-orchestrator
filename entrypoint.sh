@@ -57,7 +57,7 @@ for v in TRIAL FORCE; do
   if off "${!v:-}"; then export "$v=0"; else export "$v=1"; fi
 done
 
-export TASK MACRO_MODEL INPUT_FILE CUSTOM_INPUT_FILE DOWNSCALE_OUTPUT SCENARIO POSTMODELS RUN_SWAT RUN_BIODIVERSITY YEARS RESOLUTION NCORES WORK_DIR OUTPUT_DIR INPUT_DIR CASCADING_GAMBLE_DIR CASCADE_ENGINE_SOURCE SWATPLUS_DIR BIODIVERSITY_LINK_DIR BIODIVERSITY_MAPPING_FILE POSTMODEL_MODE TRIAL FORCE RUN_DATE VERSION_TAG
+export TASK MACRO_MODEL INPUT_FILE CUSTOM_INPUT_FILE DOWNSCALE_OUTPUT SCENARIO POSTMODELS RUN_SWAT RUN_BIODIVERSITY YEARS RESOLUTION NCORES WORK_DIR OUTPUT_DIR INPUT_DIR CASCADING_GAMBLE_DIR CASCADE_ENGINE_SOURCE SWATPLUS_DIR BIODIVERSITY_LINK_DIR TRIAL FORCE RUN_DATE VERSION_TAG
 
 if ! is_task "$TASK"; then
   echo "ERROR: unknown TASK '$TASK'. Allowed: $TASKS" >&2; exit 1
@@ -92,7 +92,6 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
            "$WORK_DIR/01_interimmodel/gamble-cascade" \
            "$WORK_DIR/01_interimmodel/snapshots" \
            "$WORK_DIR/02_postmodels/swatplus" \
-           "$WORK_DIR/02_postmodels/biodiversity_link" \
            "$WORK_DIR/$OUTPUT_DIR" \
            "$WORK_DIR/99_archive" \
            "$WORK_DIR/logs"
@@ -100,23 +99,34 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
   # Sync or source gamble-cascade and its submodules (cascade-core, gamble-core)
   GAMBLE_TARGET="$WORK_DIR/01_interimmodel/gamble-cascade"
   SNAPSHOT_MODE="${CASCADE_ENGINE_SOURCE:-live}"
-  if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ]; then
-    echo ">>> Provisioning live gamble-cascade and engine submodules (cascade-core, gamble-core) in /tmp/gamble-cascade-live..."
+  if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ] || [ "$SNAPSHOT_MODE" = "vendored" ]; then
+    echo ">>> Provisioning gamble-cascade ($SNAPSHOT_MODE) and engine submodules in /tmp/gamble-cascade-live..."
     rm -rf /tmp/gamble-cascade-live 2>/dev/null || true
     mkdir -p /tmp/gamble-cascade-live
+    PROV_SRC="unknown"
     if [ -d "/app/vendor/gamble-cascade" ]; then
       cp -rf /app/vendor/gamble-cascade/. /tmp/gamble-cascade-live/
-      echo ">>> Seeded /tmp/gamble-cascade-live from container image (/app/vendor/gamble-cascade)"
+      VENDOR_SHA="$(git -C /app/vendor/gamble-cascade rev-parse --short HEAD 2>/dev/null || echo vendored)"
+      PROV_SRC="container_vendor:${VENDOR_SHA}"
+      echo ">>> Seeded /tmp/gamble-cascade-live from container image (/app/vendor/gamble-cascade, ${VENDOR_SHA})"
     elif [ -d "$GAMBLE_TARGET/pipelines" ] || [ -d "$GAMBLE_TARGET/scripts" ]; then
       cp -rf "$GAMBLE_TARGET/pipelines" "$GAMBLE_TARGET/scripts" /tmp/gamble-cascade-live/ 2>/dev/null || true
+      PROV_SRC="shared_workspace:${GAMBLE_TARGET}"
       echo ">>> Seeded /tmp/gamble-cascade-live scripts from shared workspace ($GAMBLE_TARGET)"
     fi
-    # Optional non-interactive refresh from GitHub if credentials or public access are available
-    if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --recursive https://github.com/lringwald/gamble-cascade.git /tmp/gamble-cascade-git 2>/dev/null; then
-      cp -rf /tmp/gamble-cascade-git/. /tmp/gamble-cascade-live/
-      rm -rf /tmp/gamble-cascade-git
-      echo ">>> Refreshed /tmp/gamble-cascade-live from live GitHub repository"
+    # Refresh from GitHub only in live/freeze mode (never in vendored mode)
+    if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ]; then
+      if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --recursive https://github.com/lringwald/gamble-cascade.git /tmp/gamble-cascade-git 2>/dev/null; then
+        GIT_SHA="$(git -C /tmp/gamble-cascade-git rev-parse --short HEAD 2>/dev/null || echo live)"
+        cp -rf /tmp/gamble-cascade-git/. /tmp/gamble-cascade-live/
+        rm -rf /tmp/gamble-cascade-git
+        PROV_SRC="github_live:${GIT_SHA}"
+        echo ">>> Refreshed /tmp/gamble-cascade-live from live GitHub repository (${GIT_SHA})"
+      else
+        echo ">>> Notice: GitHub clone unreachable; executing pinned container copy (${PROV_SRC})"
+      fi
     fi
+    printf '%s\n' "$PROV_SRC" > /tmp/gamble-cascade-live/.resolved_provenance
     if [ -f "/tmp/gamble-cascade-live/pipelines/AGMIP/run_downscaling.R" ]; then
       mkdir -p /tmp/gamble-cascade-live/data/intermediate
       if [ -d "$GAMBLE_TARGET/data" ]; then
@@ -136,9 +146,10 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
         done
       fi
       export CASCADING_GAMBLE_DIR="/tmp/gamble-cascade-live"
-      echo ">>> Activated gamble-cascade in /tmp/gamble-cascade-live (linked data from $GAMBLE_TARGET/data)"
+      echo ">>> Activated gamble-cascade in /tmp/gamble-cascade-live (provenance=${PROV_SRC}, linked data from $GAMBLE_TARGET/data)"
     else
-      echo ">>> WARNING: Could not provision /tmp/gamble-cascade-live; falling back to existing $GAMBLE_TARGET"
+      echo "ERROR: Could not provision /tmp/gamble-cascade-live (pipelines/AGMIP/run_downscaling.R missing)." >&2
+      exit 1
     fi
   elif [[ "$SNAPSHOT_MODE" == snapshot:* ]]; then
     SNAP_NAME="${SNAPSHOT_MODE#snapshot:}"
@@ -147,37 +158,12 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
       echo ">>> [Reproducibility] Activating frozen snapshot: $SNAP_DIR"
       export CASCADING_GAMBLE_DIR="$SNAP_DIR"
     else
-      echo "WARNING: Requested snapshot '$SNAP_NAME' not found in $WORK_DIR/01_interimmodel/snapshots/."
+      echo "ERROR: Requested snapshot '$SNAP_NAME' not found in $WORK_DIR/01_interimmodel/snapshots/." >&2
+      exit 1
     fi
-  fi
-
-  # Consolidate legacy loose directories on /mnt/wdrv into ACT4CAP-model-pipeline if present
-  if [ "$WDRV_BASE" = "/mnt/wdrv" ]; then
-    if [ -d "/mnt/wdrv/model_outputs" ]; then
-      cp -rn /mnt/wdrv/model_outputs/* "$WORK_DIR/00_inputs/macro_models/" 2>/dev/null || true
-      rm -rf /mnt/wdrv/model_outputs 2>/dev/null || true
-    fi
-    if [ -d "/mnt/wdrv/swatplus_runs/default_hru_shp" ]; then
-      mkdir -p "$WORK_DIR/00_inputs/swatplus_assets/default_hru_shp"
-      cp -rn /mnt/wdrv/swatplus_runs/default_hru_shp/* "$WORK_DIR/00_inputs/swatplus_assets/default_hru_shp/" 2>/dev/null || true
-    fi
-    if [ -d "/mnt/wdrv/swatplus_runs" ]; then
-      cp -rn /mnt/wdrv/swatplus_runs/*.py "$WORK_DIR/02_postmodels/swatplus/" 2>/dev/null || true
-      rm -rf /mnt/wdrv/swatplus_runs 2>/dev/null || true
-    fi
-    if [ -d "/mnt/wdrv/act4cap/outputs" ]; then
-      cp -rn /mnt/wdrv/act4cap/outputs/* "$WORK_DIR/$OUTPUT_DIR/" 2>/dev/null || true
-    fi
-    if [ -d "/mnt/wdrv/act4cap/swatplus_staging" ]; then
-      cp -rn /mnt/wdrv/act4cap/swatplus_staging/* "$WORK_DIR/02_postmodels/swatplus/" 2>/dev/null || true
-    fi
-    [ -d "/mnt/wdrv/act4cap" ] && rm -rf /mnt/wdrv/act4cap 2>/dev/null || true
-    for arch_dir in /mnt/wdrv/enriched_with_bii /mnt/wdrv/*_backup_*; do
-      if [ -d "$arch_dir" ]; then
-        mv "$arch_dir" "$WORK_DIR/99_archive/" 2>/dev/null || rm -rf "$arch_dir" 2>/dev/null || true
-      fi
-    done
-    [ -d "$WORK_DIR/02_postmodels/swatplus/default_hru_shp" ] && rm -rf "$WORK_DIR/02_postmodels/swatplus/default_hru_shp" 2>/dev/null || true
+  else
+    echo "ERROR: Unknown CASCADE_ENGINE_SOURCE '$SNAPSHOT_MODE'." >&2
+    exit 1
   fi
 
   # Set top-level directory permissions only (NEVER chmod -R across FUSE mounts!)

@@ -13,17 +13,8 @@ suppressPackageStartupMessages({
   library(tools)
 })
 
-if (!exists('construct_version_tag')) {
+if (!exists('is_accessible_dir')) {
   if (file.exists('R/version_labels.R')) source('R/version_labels.R')
-}
-
-is_accessible_dir <- function(path) {
-  if (is.null(path) || !nzchar(path)) return(FALSE)
-  if (.Platform$OS.type == "windows" && grepl("^[TW]:", path, ignore.case = TRUE)) {
-    # If network share is unresponsive, skip probing
-    return(FALSE)
-  }
-  dir.exists(path)
 }
 
 resolve_macro_model_vintage <- function(input_file = "", model = "globiom", input_dir = "00_inputs/macro_models", gamble_dir = NULL) {
@@ -46,24 +37,9 @@ resolve_macro_model_vintage <- function(input_file = "", model = "globiom", inpu
       file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models/merged", input_file),
       file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models", model, input_file),
       file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models", input_file),
-      file.path(input_dir, input_file),
-      file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models", model, input_file),
-      file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models/merged", input_file),
-      file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models", input_file),
-      file.path("W:/ACT4CAP-model-pipeline/00_inputs/macro_models", model, input_file),
       file.path("W:/ACT4CAP-model-pipeline/00_inputs/macro_models/merged", input_file),
+      file.path("W:/ACT4CAP-model-pipeline/00_inputs/macro_models", model, input_file),
       file.path("W:/ACT4CAP-model-pipeline/00_inputs/macro_models", input_file),
-      file.path("/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models", model, input_file),
-      file.path("/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models/merged", input_file),
-      file.path("/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models", input_file),
-      file.path("T:/model_outputs", model, input_file),
-      file.path("T:/model_outputs/merged", input_file),
-      file.path("T:/model_outputs", input_file),
-      file.path("W:/model_outputs", model, input_file),
-      file.path("W:/model_outputs/merged", input_file),
-      file.path("W:/model_outputs", input_file),
-      file.path("/mnt/wdrv/model_outputs", model, input_file),
-      file.path("/mnt/wdrv/model_outputs/merged", input_file),
       file.path("/mnt/pdrv/globiom/Projects/DS_AgMIP/AgMIP_output", input_file),
       if (!is.null(gamble_dir)) file.path(gamble_dir, "data", "macro_models", input_file),
       if (!is.null(gamble_dir)) file.path(gamble_dir, "data", input_file)
@@ -110,18 +86,10 @@ resolve_macro_model_vintage <- function(input_file = "", model = "globiom", inpu
     "/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models/merged",
     file.path("/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models", model),
     "/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models",
-    "T:/model_outputs/merged",
-    file.path("T:/model_outputs", model),
-    "T:/model_outputs",
-    "W:/model_outputs/merged",
-    file.path("W:/model_outputs", model),
-    "W:/model_outputs",
-    "/mnt/wdrv/model_outputs/merged",
-    file.path("/mnt/wdrv/model_outputs", model),
     if (!is.null(gamble_dir)) file.path(gamble_dir, "data", "macro_models", model),
     if (!is.null(gamble_dir)) file.path(gamble_dir, "data", "macro_models"),
     if (!is.null(gamble_dir)) file.path(gamble_dir, "data"),
-    file.path("/mnt/pdrv/globiom/Projects/DS_AgMIP/AgMIP_output")
+    "/mnt/pdrv/globiom/Projects/DS_AgMIP/AgMIP_output"
   )
   search_dirs <- search_dirs[!is.null(search_dirs) & vapply(search_dirs, is_accessible_dir, logical(1))]
 
@@ -230,8 +198,7 @@ ensure_downscale_parquet <- function(lu_file, model, scenario, out_dir) {
       tryCatch(Sys.chmod(local_parquet, mode = "0666", use_umask = FALSE), error = function(e) NULL)
       local_parquet
     }, error = function(err) {
-      cli_alert_warning('Could not auto-convert downscaled CSV to Parquet ({err$message}); proceeding with CSV.')
-      lu_file
+      stop(sprintf("Failed to convert downscaled CSV '%s' to Parquet: %s", basename(lu_file), err$message), call. = FALSE)
     })
   })
 
@@ -244,8 +211,12 @@ ensure_downscale_parquet <- function(lu_file, model, scenario, out_dir) {
 find_luc_companion <- function(lu_path, scenario) {
   if (is.null(lu_path) || !file.exists(lu_path)) return(NULL)
   f_dir <- dirname(lu_path)
-  cands <- list.files(f_dir, pattern = sprintf('.*luc_%s\\.(parquet|csv)$', tolower(scenario)), full.names = TRUE)
-  if (length(cands) == 0) cands <- list.files(f_dir, pattern = '.*luc.*\\.(parquet|csv)$', full.names = TRUE)
+  cands <- list.files(
+    f_dir,
+    pattern = sprintf('_luc_%s\\.(parquet|csv)$', tolower(scenario)),
+    full.names = TRUE,
+    ignore.case = TRUE
+  )
   if (length(cands) > 0) {
     pqs <- cands[grepl('\\.parquet$', cands, ignore.case = TRUE)]
     if (length(pqs) > 0) sort(pqs, decreasing = TRUE)[1] else sort(cands, decreasing = TRUE)[1]
@@ -271,10 +242,14 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
     )
     target_cands <- unique(target_cands[!is.null(target_cands)])
     for (tc in target_cands) {
-      if (dir.exists(tc)) {
-        found <- list.files(tc, pattern = sprintf('.*lu_%s\\.(parquet|csv)$', tolower(scenario)), full.names = TRUE)
-        if (length(found) == 0) found <- list.files(tc, pattern = '.*lu.*\\.(parquet|csv)$', full.names = TRUE)
-        found <- found[!grepl('_luc', found)]
+      if (is_accessible_dir(tc)) {
+        found <- list.files(
+          tc,
+          pattern = sprintf('_lu_%s\\.(parquet|csv)$', tolower(scenario)),
+          full.names = TRUE,
+          ignore.case = TRUE
+        )
+        found <- found[!grepl('_luc', found, ignore.case = TRUE)]
         if (length(found) > 0) {
           parquet_f <- found[grepl('\\.parquet$', found, ignore.case = TRUE)]
           lu_raw <- if (length(parquet_f) > 0) parquet_f[1] else found[1]
@@ -294,7 +269,7 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
             source_name = tools::file_path_sans_ext(basename(lu_file))
           ))
         }
-      } else if (file.exists(tc)) {
+      } else if (!grepl("^[TWQ]:", tc, ignore.case = TRUE) && file.exists(tc)) {
         lu_file <- ensure_downscale_parquet(tc, model, scenario, out_dir)
         luc_file <- find_luc_companion(lu_file, scenario)
         cli_alert_success('Selected explicit downscaling output file: {basename(lu_file)}')
@@ -312,7 +287,10 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
         ))
       }
     }
-    cli_alert_warning('Specified DOWNSCALE_OUTPUT "{downscale_output}" not found in target directories. Falling back to auto-detection.')
+    stop(sprintf(
+      'Explicitly requested DOWNSCALE_OUTPUT "%s" for %s (%s) was not found.',
+      downscale_output, toupper(model), scenario
+    ), call. = FALSE)
   }
 
   if (identical(downscale_output, "none")) {
@@ -380,8 +358,7 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
     }
     cands <- cands[!grepl('_luc', cands, ignore.case = TRUE)]
   }
-  scen_cands <- cands[grepl(sprintf('_lu_%s\\.(parquet|csv)$', tolower(scenario)), basename(cands), ignore.case = TRUE)]
-  if (length(scen_cands) > 0) cands <- scen_cands
+  cands <- cands[grepl(sprintf('_lu_%s\\.(parquet|csv)$', tolower(scenario)), basename(cands), ignore.case = TRUE)]
   if (length(cands) > 0) {
     # Prioritize .parquet over .csv if available
     parquet_cands <- cands[grepl('\\.parquet$', cands, ignore.case = TRUE)]
@@ -406,7 +383,7 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
       source_name = tools::file_path_sans_ext(basename(lu_file))
     ))
   }
-  cli_alert_warning('No existing downscaled land-use file found for {toupper(model)}. Will mock / generate minimal structure.')
+  cli_alert_info('No pre-existing downscaled land-use file found for {toupper(model)} ({scenario}).')
   return(list(
     model       = model,
     scenario    = scenario,
@@ -644,7 +621,3 @@ run_act4cap_cascade_downscaling <- function(model,
   res$input_vintage <- vintage_info
   return(res)
 }
-
-# Alias for backward compatibility
-run_act4cap_downscaling <- run_act4cap_cascade_downscaling
-locate_existing_cascade_downscaling <- locate_existing_downscaling

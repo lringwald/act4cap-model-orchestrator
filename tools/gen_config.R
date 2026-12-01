@@ -11,6 +11,7 @@ j <- function(f) jsonlite::fromJSON(f, simplifyVector = FALSE)
 if (!requireNamespace('jsonlite', quietly = TRUE)) {
   stop('jsonlite is needed to regenerate the config; please install it.')
 }
+if (file.exists('R/version_labels.R')) source('R/version_labels.R')
 
 reg <- j('config/knobs.json')$knobs
 nm  <- vapply(reg, `[[`, '', 'name')
@@ -19,11 +20,12 @@ esc <- function(x) gsub("'", "'\\\\''", x)
 # ---- dynamic folder auto-discovery helpers ---------------------------------
 scan_macro_outputs <- function(fallback_enums = character(0)) {
   dirs <- c(
-    "W:/model_outputs", "W:/model_outputs/merged",
-    "/mnt/wdrv/model_outputs", "/mnt/wdrv/model_outputs/merged",
-    "inputs"
+    "00_inputs/macro_models",
+    "/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models",
+    "T:/ACT4CAP-model-pipeline/00_inputs/macro_models",
+    "W:/ACT4CAP-model-pipeline/00_inputs/macro_models"
   )
-  dirs <- dirs[dir.exists(dirs)]
+  dirs <- dirs[vapply(dirs, is_accessible_dir, logical(1))]
   files <- character(0)
   for (d in dirs) {
     found <- list.files(d, pattern = "\\.(csv|parquet)$", recursive = TRUE, full.names = FALSE)
@@ -41,11 +43,12 @@ scan_macro_outputs <- function(fallback_enums = character(0)) {
 
 scan_downscale_outputs <- function(fallback_enums = character(0)) {
   dirs <- c(
-    "W:/cascade_gamble_outputs",
-    "/mnt/wdrv/cascade_gamble_outputs",
-    "outputs"
+    "03_outputs/downscaling",
+    "/mnt/wdrv/ACT4CAP-model-pipeline/03_outputs/downscaling",
+    "T:/ACT4CAP-model-pipeline/03_outputs/downscaling",
+    "W:/ACT4CAP-model-pipeline/03_outputs/downscaling"
   )
-  dirs <- dirs[dir.exists(dirs)]
+  dirs <- dirs[vapply(dirs, is_accessible_dir, logical(1))]
   cands <- character(0)
   for (d in dirs) {
     found <- list.files(d, pattern = "^DS_ACT4CAP_", full.names = FALSE)

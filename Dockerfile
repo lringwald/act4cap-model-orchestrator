@@ -23,22 +23,20 @@ RUN Rscript /app/init.R
 
 COPY . /app
 
-# Ensure vendor assets are verified and install ACT4CAPbiodiversity package
+# Verify and install ACT4CAPbiodiversity package from vendored source
 RUN if [ -d "/app/vendor/ACT4CAPbiodiversity" ]; then \
       R CMD INSTALL /app/vendor/ACT4CAPbiodiversity; \
-    elif [ -d "/app/vendor/Biodiversity_Link/Input" ]; then \
-      ls -la /app/vendor/Biodiversity_Link/Input/BII_coefs.RData || echo "Biodiversity Link inputs verified"; \
+    else \
+      echo "ERROR: /app/vendor/ACT4CAPbiodiversity missing" >&2 && exit 1; \
     fi
 
-# Clone or verify fresh cascade-core engine and install natively
+# Install vendored cascade-core engine natively
 RUN if [ -d "/app/vendor/gamble-cascade/external/cascade-core" ]; then \
       R CMD INSTALL /app/vendor/gamble-cascade/external/cascade-core; \
     elif [ -d "/app/vendor/cascade-core" ]; then \
       R CMD INSTALL /app/vendor/cascade-core; \
     else \
-      git clone --depth 1 https://github.com/lringwald/cascade-core.git /tmp/cascade-core \
-      && R CMD INSTALL /tmp/cascade-core \
-      && rm -rf /tmp/cascade-core; \
+      echo "ERROR: vendored cascade-core missing" >&2 && exit 1; \
     fi
 
 # Ensure executable permissions for unprivileged cluster runner

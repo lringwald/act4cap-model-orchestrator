@@ -11,34 +11,34 @@ flowchart TD
     subgraph S0 ["Stage 0: Pipeline Orchestration & Rulebook Sync"]
         R0["https://github.com/lringwald/agent-rules-hub\n(.rules-hub submodule)"] --> U0["tools/update_rules.sh\nR/update_rules.R"]
         U0 --> AG[".agents/rules/ & .claude/rules/"]
-        CFG["config/knobs.json\nroutine_config.schema.json"] --> ORC["entrypoint.sh\nR/orchestrator.R"]
+        CFG["config/knobs.json\ndocs/routine_config.schema.json"] --> ORC["entrypoint.sh\nR/orchestrator.R"]
     end
 
     subgraph S1 ["Stage 1: Macro-Economic Model Input Sourcing"]
-        RAW1["W:/model_outputs/ (Windows)\n/mnt/wdrv/model_outputs/ (Cluster)"] --> M1["R/cascade_interface.R\n(resolve_macro_model_vintage)"]
+        RAW1["W:/ACT4CAP-model-pipeline/00_inputs/macro_models/ (Windows)\n/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models/ (Cluster)"] --> M1["R/cascade_interface.R\n(resolve_macro_model_vintage)"]
         M1 --> V1["Resolved Macro Vintages\n(GLOBIOM, CAPRI, IMAGE, MAGNET, CLUMONDO)"]
     end
 
     subgraph S2 ["Stage 2: Spatial Mediation & Downscaling (Cascade Interface)"]
         V1 --> DS1["run_act4cap_cascade_downscaling()\nR/cascade_interface.R"]
-        PRE["W:/cascade_gamble_outputs/\n(DS_ACT4CAP_AgMIP_*_10km_20261001)"] -.->|Auto-reuse if available| DS1
-        ENG["cascadinggamble-core / gamble-cascade\n(Multi-tier Constrained IPF Solver)"] --> DS1
-        DS1 --> DPARQ["downscaling/DS_ACT4CAP_AgMIP_<tag>_lu_<scenario>.parquet\n(10km EEA EPSG:3035 Master Grid, 0% Conservation)"]
+        PRE["03_outputs/downscaling/ & 01_interimmodel/\n(Scenario-matched existing downscaling outputs)"] -.->|Strict scenario match reuse| DS1
+        ENG["vendor/gamble-cascade / /app/gamble-cascade\n(Multi-tier Constrained Downscaling Solver)"] --> DS1
+        DS1 --> DPARQ["gamble-cascade/DS_ACT4CAP_AgMIP_<tag>_lu_<scenario>.parquet\nDS_ACT4CAP_AgMIP_<tag>_luc_<scenario>.parquet\n(EEA EPSG:3035 Master Grid, Atomic Parquet)"]
     end
 
     subgraph S3A ["Stage 3A: SWAT+ Water Quality Post-Processing"]
         DPARQ --> SW1["run_act4cap_swat_postprocess()\nR/swat_interface.R"]
-        SWTK["W:/swatplus_runs/\n(default_hru_shp/ & Python pipelines)"] --> SW1
+        SWTK["02_postmodels/swatplus/\n(default_hru_shp/ & 0_run_pipeline.py)"] --> SW1
         SW1 --> SWCSV["water_quality/swat_plus_water_quality_summary_<tag>.csv"]
         SW1 --> SWPARQ["water_quality/swat_plus_cells_<tag>.parquet"]
         SW1 --> SWTIF["water_quality/rasters/swat_<tag>_*.tif"]
     end
 
-    subgraph S3B ["Stage 3B: Biodiversity Link Ecological Assessment"]
+    subgraph S3B ["Stage 3B: ACT4CAPbiodiversity Ecological Assessment"]
         DPARQ --> BL1["run_act4cap_biodiversity_postprocess()\nR/biodiversity_interface.R"]
-        MAP["config/mapping_agmip_to_biodiversity_link.csv\n(AgMIP to Biodiversity Class Crosswalk)"] --> BL1
-        BII_DAT["vendor/Biodiversity_Link/Input/BII_coefs.RData\nvendor/Biodiversity_Link/Input/forest_share.RData"] --> BL1
-        CSAR_DAT["vendor/Biodiversity_Link/Input/PSLglobal_extended.RData\nvendor/Biodiversity_Link/Input/ecoregions_share.RData"] --> BL1
+        BII_DAT["vendor/ACT4CAPbiodiversity/data/bii_coefs.rda\nvendor/ACT4CAPbiodiversity/data/forest_share_simu.rda"] --> BL1
+        CSAR_DAT["vendor/ACT4CAPbiodiversity/data/csar_cf_ecoregion.rda\nvendor/ACT4CAPbiodiversity/data/ecoregions_share_simu.rda"] --> BL1
+        GRID_MAP["data/aux_files/one_kmID_master_mapping_*.parquet\n(Master Grid ns <-> SimUID crosswalk)"] --> BL1
         BL1 --> BLBII["biodiversity/biodiversity_link_bii_summary_<tag>.csv"]
         BL1 --> BLCSAR["biodiversity/biodiversity_link_csar_summary_<tag>.csv"]
         BL1 --> BLPARQ["biodiversity/biodiversity_link_cells_<tag>.parquet"]
@@ -50,8 +50,8 @@ flowchart TD
         BLBII --> SYN
         BLCSAR --> SYN
         SYN --> SYNCSV["synthesis/act4cap_integrated_synthesis_<tag>.csv\n(Embedded macro_input_file & downscale_file)"]
-        SYN --> CENT["outputs/synthesis/runs_index.csv\n(Cumulative Registry Index across all runs)"]
-        SYN --> PROV["RUN_PROVENANCE.md & manifest.json"]
+        SYN --> CENT["03_outputs/synthesis/runs_index.csv\n(Cumulative Registry Index across all runs)"]
+        SYN --> PROV["RUN_PROVENANCE.md & manifest.json\n(Includes code_lineage & inputs_provenance)"]
     end
 ```
 
@@ -61,10 +61,11 @@ flowchart TD
 
 ### Stage 0: Orchestration & Configuration
 * **Executable Scripts**:
-  - [`entrypoint.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/entrypoint.sh): Docker entrypoint for cluster containers; normalizes environment variables and routes execution.
+  - [`entrypoint.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/entrypoint.sh): Docker entrypoint for cluster containers; resolves `CASCADE_ENGINE_SOURCE` (`vendored`, `latest_master`, `tag:*`, `snapshot:*`), records `.resolved_provenance`, enforces fail-closed startup checks (`exit 1` on missing scripts or unknown engine sources), and invokes `R/orchestrator.R`.
   - [`tools/update_rules.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/tools/update_rules.sh) & [`R/update_rules.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/update_rules.R): Fetches, validates, and installs the latest rulebooks from `https://github.com/lringwald/agent-rules-hub` into `.agents/rules/` and `.claude/rules/`.
-  - [`tools/gen_config.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/tools/gen_config.R): Compiles `config/knobs.json` into `docs/routine_config.schema.json` and `config/knobs.generated.sh`, performing dynamic filesystem scanning of input drives.
-  - [`R/orchestrator.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/orchestrator.R): Main workflow scheduler allocating parallel worker processes across models and scenarios.
+  - [`tools/gen_config.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/tools/gen_config.R): Compiles `config/knobs.json` into `docs/routine_config.schema.json`, `config/knobs.generated.sh`, and `config/config.json`, scanning `00_inputs/macro_models` and `03_outputs/downscaling` with SMB-safe directory accessibility checks (`is_accessible_dir()`).
+  - [`R/orchestrator.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/orchestrator.R): Main workflow scheduler validating `RESOLUTION`, `WORK_DIR`, `BIODIVERSITY_LINK_DIR`, and per-model scenario membership before launching worker processes.
+  - [`R/version_labels.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/version_labels.R): Shared naming engine (`resolve_macro_output_name()`), SMB-safe `is_accessible_dir()`, and atomic file writers (`atomic_replace_file()`, `safe_fwrite()`, `safe_saveRDS()`, `write_cell_tabular_data()`) that fail loudly rather than writing partial outputs or divergent `_<pid>` files.
 * **Governing Rulebooks**:
   - `data-integrity.md` (Principle 1: Never Fabricate Data; Principle 3: Agent Verification)
   - `data-pipelines.md` (Principle 1: Stage Contracts; Principle 2: No Silent Fallbacks; Principle 9: Run Manifests)
@@ -72,53 +73,48 @@ flowchart TD
 ---
 
 ### Stage 1: Macro-Economic Model Input Sourcing
-* **Purpose**: Identifies, audits, and loads the macroeconomic driver files representing agricultural policy trajectories (base, mitigation, diet, biodiversity).
+* **Purpose**: Identifies, audits, and loads the macroeconomic driver files representing agricultural policy trajectories.
 * **Storage Roots**:
-  - Windows: `W:/model_outputs/`
-  - Linux Cluster: `/mnt/wdrv/model_outputs/`
-  - Project local fallback: `inputs/`
+  - Windows: `W:/ACT4CAP-model-pipeline/00_inputs/macro_models/` (or `T:/`)
+  - Linux Cluster: `/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models/`
+  - Local container / repo staging: `00_inputs/macro_models/`
 * **Candidate Files**:
   - Merged Multi-Model: `merged/20260916_compr_scens_merge.csv`
-  - GLOBIOM Specific: `globiom/20261021_GLOBIOM_comprehensive.csv`
+  - GLOBIOM Specific: `globiom/20261130_GLOBIOM_generic_output_383.csv`
   - CAPRI Specific: `capri/Biodiversity_Scenario/CAPRI_act4cap27_results_20260518.csv`
   - MAGNET Specific: `MAGNET/20260319_MAGNET_AgMIP_accelerator.csv`
-* **Resolution Engine**:
-  - Handled by [`resolve_macro_model_vintage()`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/cascade_interface.R#L55-L111).
-  - Evaluated **per model** `m`. When set to `"latest"`, parses 8-digit date stamps (`YYYYMMDD`) and filesystem modification times (`mtime`) to pick the newest verified release without silent fallbacks.
+* **Resolution Engine & Stage Contract**:
+  - Handled by [`resolve_macro_model_vintage()`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/cascade_interface.R) and `resolve_scenarios_for_model()` in [`R/orchestrator.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/orchestrator.R).
+  - Evaluated **per model** `m`. When set to `"latest"`, parses 8-digit date stamps (`YYYYMMDD`) and filesystem modification times (`mtime`) to select the newest verified release. Explicit unknown scenarios trigger an immediate validation error rather than silently returning empty job lists.
 
 ---
 
-### Stage 2: Spatial Mediation & Downscaling (Cascade Interface)
-* **Purpose**: Translates coarse regional economic balances into a mass-conserved, biophysically explicit 10km grid.
-* **Role as Necessary Mediator**: Macro models do not have spatial topology; environmental models (SWAT+ and Biodiversity Link) cannot operate on national balances. The spatial downscaling stage is the indispensable intermediary.
+### Stage 2: Spatial Mediation & Downscaling (`gamble-cascade`)
+* **Purpose**: Translates coarse regional economic balances into a mass-conserved, biophysically explicit European grid (`1km`–`200km`, default `10km`).
+* **Role as Necessary Mediator**: Macro models do not have spatial topology; environmental models (SWAT+ and `ACT4CAPbiodiversity`) cannot operate on national balances.
 * **Executable Scripts**:
-  - Interface: [`R/cascade_interface.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/cascade_interface.R) (`run_act4cap_cascade_downscaling()`)
-  - External Suite: `g:/My Drive/R/cascadinggamble-core` (or cluster `/app/cascadinggamble-core`)
-* **Pre-Computed Benchmark Data**:
-  - Storage Root: `W:/cascade_gamble_outputs/` (or `/mnt/wdrv/cascade_gamble_outputs/`)
-  - Datasets: `DS_ACT4CAP_AgMIP_<MODEL>_10km_20261001/DS_ACT4CAP_AgMIP_<MODEL>_10km_20261001_lu_<scenario>.csv`
-* **Output Contract**:
-  - Geometry: 10km EEA EPSG:3035 master grid cells (`ns`).
-  - Mass & Area Balance: 0% relative error tolerance ($\sum_{\text{cell}} \text{area} = \text{regional target}$).
-  - Output File: `downscaling/DS_ACT4CAP_AgMIP_<tag>_lu_<scenario>.parquet` (Snappy-compressed Apache Parquet).
+  - Interface: [`R/cascade_interface.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/cascade_interface.R) (`run_act4cap_cascade_downscaling()`, `locate_existing_downscaling()`, `find_luc_companion()`)
+  - Downscaling Engine: `vendor/gamble-cascade` (cluster `/app/gamble-cascade`)
+* **Strict Scenario Matching & Output Contract**:
+  - `locate_existing_downscaling()` and `find_luc_companion()` strictly match the exact `tolower(scenario)` token and never fall back across scenarios or fall back from an explicit missing `DOWNSCALE_OUTPUT` to auto-detection.
+  - Supported EEA resolutions `(1, 2, 3, 4, 5, 10, 20, 30, 40, 50, 100, 200)km` are strictly enforced by `normalize_grid_resolution()` in [`R/spatial_raster_export.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/spatial_raster_export.R).
+  - Output Files:
+    - `gamble-cascade/DS_ACT4CAP_AgMIP_<tag>_lu_<scenario>.parquet` (Atomic Snappy Parquet; `ensure_downscale_parquet()` aborts on conversion failure rather than falling back to CSV)
+    - `gamble-cascade/DS_ACT4CAP_AgMIP_<tag>_luc_<scenario>.parquet` (Gross land-use transition companion required for biodiversity assessment)
 
 ---
 
 ### Stage 3A: SWAT+ Water Quality Post-Processing
-* **Purpose**: Simulates hydrological catchment dynamics, nutrient leaching, and soil erosion across European river basins using the authentic SWAT+ model.
+* **Purpose**: Simulates hydrological catchment dynamics, nutrient leaching, and soil erosion across European river basins using SWAT+.
 * **Executable Script**: [`R/swat_interface.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/swat_interface.R) (`run_act4cap_swat_postprocess()`).
 * **Sourced Model Toolkit**:
-  - Windows: `W:/swatplus_runs/` (or `Q:/swatplus_runs`)
-  - Linux Cluster: `/mnt/wdrv/swatplus_runs`
-  - Hydrological Assets: `default_hru_shp/` (146 MB HRU polygons: `hrus1.shp`), `config.py`, Python pipeline scripts (`0_run_pipeline.py` through `6_run_swatplus.py`), and calibrated European catchment model outputs in `default_hru_shp/TxtInOut/`.
-* **Methodology & Data Integrity Invariant**:
-  - In strict compliance with `data-integrity.md` (Principle 1) and `data-pipelines.md` (Principle 2), **all ad-hoc heuristic regex export coefficients have been eradicated**.
-  - The pipeline dispatches the authentic SWAT+ Python workflow translating downscaled land-use units into Hydrological Response Units (HRUs).
-  - Ingests authentic calibrated catchment simulation outputs from `TxtInOut`:
-    - Water balance: `basin_wb_aa.csv` (surface runoff, precipitation, evapotranspiration, water yield).
-    - Nutrient dynamics: `basin_nb_aa.csv` and `basin_ls_aa.csv` (nitrate leaching to groundwater, soluble mineral phosphorus runoff).
-    - Sediment transport: `basin_ls_aa.csv` and `channel_sd_aa.csv` (soil loss and sediment yield).
-  - If the authentic SWAT+ toolkit is unmounted or execution fails, the orchestrator halts immediately with a fatal error instead of falling back to ad-hoc numbers.
+  - Pipeline root: `02_postmodels/swatplus/` (`W:/ACT4CAP-model-pipeline/02_postmodels/swatplus/` or `/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus/`)
+  - Hydrological Assets: `default_hru_shp/` (`hrus1.shp`), `config.py`, `0_run_pipeline.py`, and calibrated catchment reference `default_hru_shp/TxtInOut/`.
+* **Strict Stage Contract**:
+  - Cache reuse requires both `out_csv` and `target_cell_parquet`.
+  - Downscaled `lu_dt` ingestion retains all timesteps, enforces keys `(ns, Ns_reg, year)`, requires area and land-use class columns (failing if missing rather than synthesizing `0.0` or 100% cropland), and slices by up to `250L` cells only when `trial = TRUE`.
+  - In production (`!trial`), requires `0_run_pipeline.py` and strictly prohibits cross-scenario raster globs or fallback to `default_hru_shp/TxtInOut`. Reference `TxtInOut` is used strictly in `trial = TRUE` runs with explicit `simulation_source = "trial_reference_txtinout"`.
+  - All required columns in `basin_wb_aa.csv` and `basin_ls_aa.csv` are validated (`stop()` on missing), and weighted mass indicators (`water_yield_mcm`, `n_leach_tons`, `p_runoff_tons`, `sediment_tons`) are persisted to both cell Parquet and EPSG:3035 GeoTIFF rasters without swallowing export errors.
 * **Output Artifacts**:
   - Regional Summary: `water_quality/swat_plus_water_quality_summary_<tag>.csv`
   - Cell Table: `water_quality/swat_plus_cells_<tag>.parquet`
@@ -127,44 +123,42 @@ flowchart TD
 
 ---
 
-### Stage 3B: Biodiversity Link Ecological Assessment
-* **Purpose**: Evaluates spatial biodiversity intactness and committed species extinction risks based on land-use conversion.
-* **Governing Literature**: Leclère et al. (2020, *Nature*), "Bending the curve of terrestrial biodiversity".
+### Stage 3B: `ACT4CAPbiodiversity` Ecological Assessment
+* **Purpose**: Evaluates spatial Biodiversity Intactness Index (BII) and committed species extinctions (cSAR16) from gross downscaled land-use transitions.
+* **Governing Package**: `vendor/ACT4CAPbiodiversity` (loaded directly; replaces legacy `Biodiversity_Link`).
 * **Executable Script**: [`R/biodiversity_interface.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/biodiversity_interface.R) (`run_act4cap_biodiversity_postprocess()`).
-* **Authentic Sourced Datasets** (located in `vendor/Biodiversity_Link/Input/`):
-  1. [`BII_coefs.RData`](file:///g:/My%20Drive/R/act4cap-orchestrator/vendor/Biodiversity_Link/Input/BII_coefs.RData): Authentic IIASA Biodiversity Intactness Index coefficients by land class.
-  2. [`forest_share.RData`](file:///g:/My%20Drive/R/act4cap-orchestrator/vendor/Biodiversity_Link/Input/forest_share.RData): Spatially explicit forest ($s_f$) and non-forest ($s_{nf}$) biome shares per simulation unit (`SimUID` / `ns`).
-  3. [`PSLglobal_extended.RData`](file:///g:/My%20Drive/R/act4cap-orchestrator/vendor/Biodiversity_Link/Input/PSLglobal_extended.RData): Matrix ($804 \times 16$) of IUCN Country-Species-Area Relationship (cSAR16) Characterization Factors ($CF$) across global terrestrial ecoregions.
-  4. [`ecoregions_share.RData`](file:///g:/My%20Drive/R/act4cap-orchestrator/vendor/Biodiversity_Link/Input/ecoregions_share.RData): Spatial intersection linking simulation units (`ns`) to WWF terrestrial ecoregions.
-* **Class Crosswalk**:
-  - [`config/mapping_agmip_to_biodiversity_link.csv`](file:///g:/My%20Drive/R/act4cap-orchestrator/config/mapping_agmip_to_biodiversity_link.csv): Maps AgMIP codes (e.g. `CRP|ARA|WHT`, `FOR|MAN`, `GRS`) to standard Biodiversity Link classes (`annual_crops`, `intensive_forestry`, `pasture`, `primary`). Contains **strictly zero fabricated parameters**.
-* **Mathematical Invariants**:
-  - **BII**: Evaluated per cell weighted by local biome share:
-    $$BII_{\text{cell}} = s_f \times BII_f(\text{class}) + s_{nf} \times BII_{nf}(\text{class})$$
-  - **cSAR16 Committed Extinctions**: Evaluated per ecoregion:
-    $$\text{extinctions} = \text{area\_km2} \times \text{simu\_share\_in\_eco} \times \left(\frac{CF_{\text{ecoregion}, \text{class}}}{1000}\right)$$
-  - **cSAR Intactness**: $1 - \text{extinctions}$.
-  - **MSA**: **Removed**. Mean Species Abundance is not present in upstream Biodiversity Link and is not fabricated.
+* **Authentic Sourced Datasets** (located in `vendor/ACT4CAPbiodiversity/data/` & `gamble-cascade/data/aux_files/`):
+  1. `bii_coefs.rda`: IIASA Biodiversity Intactness Index coefficients.
+  2. `forest_share_simu.rda`: Spatially explicit forest (`s_f`) and non-forest (`s_nf`) biome shares per `SimUID`.
+  3. `csar_cf_ecoregion.rda`: IUCN Country-Species-Area Relationship (cSAR16) Characterization Factors across terrestrial ecoregions.
+  4. `ecoregions_share_simu.rda`: Spatial intersection linking `SimUID` units to terrestrial ecoregions.
+  5. `one_kmID_master_mapping_*.parquet`: Master grid bridge mapping EEA pixel IDs (`ns`) to `SimUID` identifiers (`find_master_grid_parquet()`).
+* **Strict Stage Contract**:
+  - Requires a scenario-matched gross transition file (`luc_file`) with columns `(ns, Ns_reg, year, from_class, to_class, value)`. Does **not** synthesize `'OLD'` transitions from `lu_file` or default `Ns_reg` to `'EU'`.
+  - Aggregates authentic transition metrics `total_abandoned_km2` and `restored_km2` alongside `bii_overall_index` into the regional BII summary.
+  - Fails loudly if master grid lookup, required indicators, or GeoTIFF export fails (no swallowed `tryCatch` or silent duplicate-cell averaging).
 * **Output Artifacts**:
   - Regional BII Summary: `biodiversity/biodiversity_link_bii_summary_<tag>.csv`
   - Regional cSAR Summary: `biodiversity/biodiversity_link_csar_summary_<tag>.csv`
   - Cell Table: `biodiversity/biodiversity_link_cells_<tag>.parquet`
   - Spatial Rasters: `biodiversity/rasters/biodiversity_<tag>_*.tif` (EPSG:3035 GeoTIFFs)
+  - Composite State: `biodiversity/biodiversity_link_composite_<tag>.rds`
+  - Note: the `biodiversity_link_*` filename prefix is a retained output-naming contract; the computing package is `ACT4CAPbiodiversity`.
 
 ---
 
 ### Stage 4: Multi-Pillar Synthesis & Provenance Packaging
-* **Purpose**: Merges water quality and biodiversity pillars into an integrated synthesis table, stamps exact input file lineages, and registers the run in the cumulative index.
-* **Executable Script**: [`R/synthesis.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/synthesis.R) (`synthesize_act4cap_results()`).
+* **Purpose**: Merges water quality and `ACT4CAPbiodiversity` summaries into an integrated synthesis table, records full code and data provenance, and registers the run atomically.
+* **Executable Script**: [`R/synthesis.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/synthesis.R) (`synthesize_act4cap_results()`, `resolve_git_provenance()`).
 * **Output Artifacts**:
-  1. **Job Synthesis Table**: `outputs/<tag>/synthesis/act4cap_integrated_synthesis_<tag>.csv`
-     - Columns: `model`, `scenario`, `tag`, `macro_input_file`, `downscale_file`, `Ns_reg`, `year`, `total_area_km2`, `mean_runoff_coef`, `total_water_yield_mcm`, `total_n_leaching_tons`, `total_p_runoff_tons`, `total_sediment_ktons`, `bii_overall_index`, `primary_forest_km2`, `managed_forest_km2`, `arable_cropland_km2`, `grassland_km2`, `csar_intactness_score`, `committed_extinctions`.
-  2. **Central Master Index**: `outputs/synthesis/runs_index.csv`
+  1. **Job Synthesis Table**: `03_outputs/<tag>/synthesis/act4cap_integrated_synthesis_<tag>.csv`
+     - Includes `model`, `scenario`, `tag`, `macro_input_file`, `downscale_file`, `Ns_reg`, `year`, hydrological indicators (`total_area_km2`, `mean_runoff_coef`, `total_water_yield_mcm`, `total_n_leaching_tons`, `total_p_runoff_tons`, `total_sediment_ktons`), and biodiversity indicators (`bii_overall_index`, `total_abandoned_km2`, `restored_km2`, `csar_intactness_score`, `committed_extinctions`).
+  2. **Central Master Index**: `03_outputs/synthesis/runs_index.csv`
      - Cumulative registry recording every run's directory, model, scenario, macro model file, downscale file, resolution, run date, and UTC timestamp.
-  3. **Machine Manifest**: `outputs/<tag>/manifest.json`
-     - Machine-readable artifact inventory conforming to `data-pipelines.md` Principle 9.
-  4. **Human Provenance Card**: `outputs/<tag>/RUN_PROVENANCE.md`
-     - Self-contained Markdown summary placed directly in the job directory.
+  3. **Machine Manifest**: `03_outputs/<tag>/manifest.json`
+     - Atomically written artifact inventory conforming to `data-pipelines.md` Principle 9, including `code_lineage` (orchestrator & `gamble-cascade` git commit/branch/remote + `.resolved_provenance`) and `inputs_provenance` (`macro_input_file`, `downscale_lu_file`, `downscale_luc_file`, `swat_simulation_source`, `biodiversity_package`).
+  4. **Human Provenance Card**: `03_outputs/<tag>/RUN_PROVENANCE.md`
+     - Atomically written Markdown provenance summary placed directly in the job directory.
 
 ---
 
@@ -172,8 +166,8 @@ flowchart TD
 
 | Invariant | Standard Required | Implementation in Pipeline |
 | :--- | :--- | :--- |
-| **No Fabricated Parameters** | `data-integrity.md` §1 | All BII and cSAR coefficients are read directly from upstream `.RData` files. Fictitious MSA has been eliminated. |
-| **No Silent Fallbacks** | `data-pipelines.md` §2 | `resolve_macro_model_vintage()` explicitly logs selected file and source; aborts if mandatory files are missing. |
-| **Stage Contracts & Conservation**| `data-pipelines.md` §1 | Cascade downscaling enforces 0% area/mass discrepancy between macroeconomic regional balance and 10km grid allocations. |
-| **Strict File Format Types** | `spatial-downscaling.md` §8 | Pixel tables strictly use Apache Parquet (`.parquet`); regional aggregates use CSV (`.csv`); continuous grids use GeoTIFF (`.tif`). |
-| **Persistent Run Provenance** | `data-pipelines.md` §9 | Every summary CSV, `manifest.json`, and `runs_index.csv` explicitly records the exact macro model input file and downscaled file used. |
+| **No Fabricated Data or Transitions** | `data-integrity.md` §1 | Requires scenario-matched `luc_file` for `ACT4CAPbiodiversity`, authentic SWAT+ `TxtInOut` outputs, and verified master grid crosswalks; never fabricates `'OLD'` transitions, `0.0` defaults, or `'EU'` regions. |
+| **No Silent Fallbacks** | `data-pipelines.md` §2 | Explicit missing `DOWNSCALE_OUTPUT`, unknown scenarios, invalid resolutions, missing schema columns, or cross-scenario matches abort cleanly instead of guessing. |
+| **Atomic Writes & Exact Formats** | `data-pipelines.md` §3 & `spatial-downscaling.md` §8 | `safe_fwrite()`, `safe_saveRDS()`, `write_cell_tabular_data()`, `safe_writeRaster()`, and `manifest.json`/`RUN_PROVENANCE.md` writers use temp-file staging and abort on failure (no `<pid>` divergent files or Parquet-to-CSV fallbacks). |
+| **Stage Contracts & Strict Matching** | `data-pipelines.md` §1 | Downscale lookup matches exact `tolower(scenario)`; SWAT+ requires both summary CSV and cell Parquet for cache hits; GeoTIFF export rejects duplicate `(ns, year)` cell rows. |
+| **Persistent Code & Input Lineage** | `data-pipelines.md` §9 | Every `manifest.json` records `code_lineage` and `inputs_provenance`, and `synthesis` + `runs_index.csv` persist resolved macro and downscale input paths. |
