@@ -111,7 +111,11 @@ flowchart TD
   - Pipeline root: `02_postmodels/swatplus/` (`W:/ACT4CAP-model-pipeline/02_postmodels/swatplus/` or `/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus/`)
   - Hydrological Assets: `default_hru_shp/` (`hrus1.shp`), `config.py`, `0_run_pipeline.py`, and calibrated catchment reference `default_hru_shp/TxtInOut/`.
 * **Strict Stage Contract**:
-  - Cache reuse requires both `out_csv` and `target_cell_parquet`.
+  - `SWATPLUS_DIR` is the single declared toolkit location (only the documented `/mnt/wdrv` ↔ `T:`/`W:` mount translation is applied, and logged). The orchestrator fails fast before downscaling if SWAT+ is active and the directory is inaccessible; no drive-letter candidate search.
+  - HRU assets are resolved only relative to the toolkit, in a fixed order: `<pipeline_root>/00_inputs/swatplus_assets/default_hru_shp`, then `<SWATPLUS_DIR>/default_hru_shp`; the directory used is recorded as `hru_assets_dir`.
+  - SWAT+ input rasters come only from this run's downscaling folder (`downscale_outputs$out_folder`); `03_outputs/downscaling` is never scanned for other runs or vintages.
+  - Production requires `0_run_pipeline.py` (individual step scripts are never substituted) and reads only this run's fresh working `TxtInOut`; the archived copy from a previous run is never read back, and multiple matching run folders abort as ambiguous.
+  - Indicators come from the area-weighted basin tables (`basin_wb_aa.csv`, `basin_ls_aa.csv`) only, recorded as `indicator_source = "basin_aa"`; HRU tables are archived but not used. `raw_swatplus_outputs/` is cleared before each archive so stale files cannot persist.
   - Downscaled `lu_dt` ingestion retains all timesteps, enforces keys `(ns, Ns_reg, year)`, requires area and land-use class columns (failing if missing rather than synthesizing `0.0` or 100% cropland), and slices by up to `250L` cells only when `trial = TRUE`.
   - In production (`!trial`), requires `0_run_pipeline.py` and strictly prohibits cross-scenario raster globs or fallback to `default_hru_shp/TxtInOut`. Reference `TxtInOut` is used strictly in `trial = TRUE` runs with explicit `simulation_source = "trial_reference_txtinout"`.
   - All required columns in `basin_wb_aa.csv` and `basin_ls_aa.csv` are validated (`stop()` on missing), and weighted mass indicators (`water_yield_mcm`, `n_leach_tons`, `p_runoff_tons`, `sediment_tons`) are persisted to both cell Parquet and EPSG:3035 GeoTIFF rasters without swallowing export errors.

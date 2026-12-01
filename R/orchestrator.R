@@ -113,32 +113,13 @@ if (startsWith(swat_dir_resolved, "/mnt/wdrv") && .Platform$OS.type == "windows"
     swat_dir_resolved <- sub("^/mnt/wdrv/?", "W:/", swat_dir_resolved)
   }
 }
-if (!is_accessible_dir(swat_dir_resolved)) {
-  for (cand in c(
-    '/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus',
-    'g:/My Drive/R/act4cap-swatplus',
-    '../act4cap-swatplus',
-    'T:/ACT4CAP-model-pipeline/02_postmodels/swatplus',
-    'W:/ACT4CAP-model-pipeline/02_postmodels/swatplus',
-    'swatplus_runs'
-  )) {
-    if (is_accessible_dir(cand)) { swat_dir_resolved <- cand; break }
-  }
+if (!identical(swat_dir_resolved, SWATPLUS_DIR)) {
+  cli_alert_info('SWATPLUS_DIR mount translation (same share): {SWATPLUS_DIR} -> {swat_dir_resolved}')
 }
+# No candidate search: SWATPLUS_DIR is the single declared location (checked below once SWAT+ activation is known)
 
 bio_dir_resolved <- BIODIVERSITY_DIR
-if (!is_accessible_dir(bio_dir_resolved)) {
-  for (cand in c(
-    'vendor/ACT4CAPbiodiversity',
-    '/app/vendor/ACT4CAPbiodiversity',
-    '../ACT4CAPbiodiversity'
-  )) {
-    if (is_accessible_dir(cand)) {
-      bio_dir_resolved <- cand
-      break
-    }
-  }
-}
+# No candidate search: BIODIVERSITY_LINK_DIR is the single declared location (checked below once activation is known)
 
 # 1. Resolve Active Subprocessing Models (POSTMODELS knob)
 post_tokens <- trimws(unlist(strsplit(POSTMODELS, '[,+ ]')))
@@ -147,6 +128,14 @@ swat_requested <- ('all' %in% post_tokens || 'swat' %in% post_tokens) && !('none
 bio_requested  <- ('all' %in% post_tokens || 'biodiversity' %in% post_tokens || 'bio' %in% post_tokens) && !('none' %in% post_tokens)
 run_swat_active <- swat_requested && RUN_SWAT
 run_bio_active  <- bio_requested && RUN_BIODIVERSITY
+
+# Fail fast on declared post-model locations (before any downscaling work is spent)
+if (run_swat_active && !is_accessible_dir(swat_dir_resolved)) {
+  stop(sprintf("SWAT+ is active but SWATPLUS_DIR is not accessible: '%s'. Set SWATPLUS_DIR explicitly or disable SWAT+ (RUN_SWAT=0 / POSTMODELS=biodiversity).", swat_dir_resolved), call. = FALSE)
+}
+if (run_bio_active && !is_accessible_dir(bio_dir_resolved)) {
+  stop(sprintf("Biodiversity is active but BIODIVERSITY_LINK_DIR is not accessible: '%s' (working dir: %s). Set BIODIVERSITY_LINK_DIR explicitly or disable it (RUN_BIODIVERSITY=0).", bio_dir_resolved, getwd()), call. = FALSE)
+}
 
 # 2. Resolve Macro Models (MACRO_MODEL knob)
 macro_tokens <- trimws(unlist(strsplit(MACRO_MODEL, '[,+ ]')))

@@ -86,32 +86,23 @@ run_act4cap_swat_postprocess <- function(model,
 
   if (!dir.exists(swat_out_dir)) dir.create(swat_out_dir, recursive = TRUE)
 
-  # 1. Enforce SWAT+ toolkit existence (no ad-hoc fallback)
+  # 1. Enforce SWAT+ toolkit existence at the single declared location (no cross-mount candidate search)
   if (!is_accessible_dir(swat_dir)) {
-    for (cand in c(
-      'T:/ACT4CAP-model-pipeline/02_postmodels/swatplus',
-      '/mnt/wdrv/ACT4CAP-model-pipeline/02_postmodels/swatplus',
-      'W:/ACT4CAP-model-pipeline/02_postmodels/swatplus',
-      'Q:/ACT4CAP-model-pipeline/02_postmodels/swatplus',
-      'g:/My Drive/R/act4cap-swatplus'
-    )) {
-      if (is_accessible_dir(cand)) { swat_dir <- cand; break }
-    }
+    stop(sprintf("SWAT+ toolkit directory not accessible: '%s'. Pass the declared SWATPLUS_DIR; no alternative locations are searched.", swat_dir), call. = FALSE)
   }
 
-  # Resolve DEFAULTS_DIR (00_inputs/swatplus_assets/default_hru_shp or swat_dir/default_hru_shp)
-  defaults_dir <- file.path(swat_dir, 'default_hru_shp')
-  for (dc in c(
-    'T:/ACT4CAP-model-pipeline/00_inputs/swatplus_assets/default_hru_shp',
-    '/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/swatplus_assets/default_hru_shp',
-    'W:/ACT4CAP-model-pipeline/00_inputs/swatplus_assets/default_hru_shp',
-    'Q:/ACT4CAP-model-pipeline/00_inputs/swatplus_assets/default_hru_shp',
-    file.path(swat_dir, 'default_hru_shp')
-  )) {
-    if (is_accessible_dir(dc) && file.exists(file.path(dc, 'hrus1.shp'))) {
-      defaults_dir <- dc
-      break
-    }
+  # Resolve HRU assets relative to the declared toolkit only, in a fixed and logged order:
+  #   (a) <pipeline_root>/00_inputs/swatplus_assets/default_hru_shp  (canonical, derived from <pipeline_root>/02_postmodels/swatplus)
+  #   (b) <swat_dir>/default_hru_shp                                  (toolkit-bundled copy)
+  swat_dir_norm <- sub("[/\\\\]+$", "", gsub("\\\\", "/", swat_dir))
+  canonical_hru <- if (grepl("/02_postmodels/swatplus$", swat_dir_norm)) {
+    file.path(sub("/02_postmodels/swatplus$", "", swat_dir_norm), "00_inputs", "swatplus_assets", "default_hru_shp")
+  } else character(0)
+  hru_cands <- c(canonical_hru, file.path(swat_dir_norm, "default_hru_shp"))
+  hru_ok <- vapply(hru_cands, function(d) is_accessible_dir(d) && file.exists(file.path(d, "hrus1.shp")), logical(1))
+  defaults_dir <- if (any(hru_ok)) hru_cands[which(hru_ok)[1]] else hru_cands[length(hru_cands)]
+  if (sum(hru_ok) > 1) {
+    cli_alert_warning("Both canonical and toolkit-bundled HRU assets exist; using canonical: {defaults_dir} (recorded in composite metadata).")
   }
 
   has_toolkit <- is_accessible_dir(swat_dir) && (file.exists(file.path(swat_dir, 'config.py')) || file.exists(file.path(swat_dir, '0_run_pipeline.py')))
@@ -204,8 +195,8 @@ run_act4cap_swat_postprocess <- function(model,
   #   5_prepapre_txtinout.py  - Setup model execution directory
   #   6_run_swatplus.py       - Model binary execution and output aggregation
   
+  # Production requires the master pipeline entrypoint; individual step scripts are never substituted.
   run_py <- file.path(swat_dir, '0_run_pipeline.py')
-  if (!file.exists(run_py)) run_py <- file.path(swat_dir, '1_merged_script.py')
 
   # Resolve ACT4CAP_INPUT_ROOT containing the downscaled model folders and rasters
   # A valid input root must contain a subfolder matching the model with *_lu_*.tif rasters
@@ -218,78 +209,41 @@ run_act4cap_swat_postprocess <- function(model,
     sprintf("DS_ACT4CAP_AgMIP_%s_%s", toupper(model), resolution)
   }
 
-  candidate_input_roots <- c(
-    if (!is.null(downscale_outputs$out_folder)) downscale_outputs$out_folder else NULL,
-    if (!is.null(downscale_outputs$out_folder)) dirname(downscale_outputs$out_folder) else NULL,
-    "T:/ACT4CAP-model-pipeline/03_outputs/downscaling",
-    "/mnt/wdrv/ACT4CAP-model-pipeline/03_outputs/downscaling",
-    "W:/ACT4CAP-model-pipeline/03_outputs/downscaling",
-    "Q:/ACT4CAP-model-pipeline/03_outputs/downscaling",
-    file.path(out_dir, "downscaling"),
-    out_dir
-  )
-  candidate_input_roots <- unique(candidate_input_roots[!is.null(candidate_input_roots) & vapply(candidate_input_roots, is_accessible_dir, logical(1))])
-
+  # SWAT+ input rasters come ONLY from this run's downscaling folder (downscale_outputs$out_folder).
+  # No scan of 03_outputs/downscaling across mounts: that could silently pick another run or vintage.
   swat_input_root <- NULL
-  target_model_token <- toupper(model)
   scen_tif_pat <- sprintf("_lu_.*%s.*\\.tiff?$", tolower(scenario))
+  ds_folder <- downscale_outputs$out_folder
 
-  for (cand_root in candidate_input_roots) {
-    direct_tifs <- list.files(cand_root, pattern = scen_tif_pat, ignore.case = TRUE)
-    if (length(direct_tifs) > 0 &&
-        (grepl(target_model_token, basename(cand_root), ignore.case = TRUE) ||
-         any(grepl(target_model_token, direct_tifs, ignore.case = TRUE)))) {
-      swat_input_root <- if (tolower(basename(cand_root)) %in% c("gamble-cascade", "downscaling")) cand_root else dirname(cand_root)
-      break
-    }
-
-    subdirs <- list.dirs(cand_root, full.names = TRUE, recursive = FALSE)
-    sub_matches <- subdirs[grepl(sprintf("AgMIP_%s", target_model_token), basename(subdirs), ignore.case = TRUE)]
-    if (length(sub_matches) == 0) sub_matches <- subdirs[grepl(target_model_token, basename(subdirs), ignore.case = TRUE)]
-
-    for (sm in sub_matches) {
-      tifs <- list.files(sm, pattern = scen_tif_pat, ignore.case = TRUE)
-      if (length(tifs) == 0 && is_accessible_dir(file.path(sm, "gamble-cascade"))) {
-        sm_gc <- file.path(sm, "gamble-cascade")
-        tifs <- list.files(sm_gc, pattern = scen_tif_pat, ignore.case = TRUE)
-        if (length(tifs) > 0) {
-          swat_input_root <- sm_gc
-          break
-        }
-      }
-      if (length(tifs) > 0) {
-        swat_input_root <- cand_root
-        break
-      }
-    }
-    if (!is.null(swat_input_root)) break
-  }
-
-  # Create an isolated per-run input root in /tmp so SWAT+ 1_merged_script.py
-  # only sees the exact downscaled folder for this run (avoiding stale dates or output folders)
-  if (!is.null(downscale_outputs$out_folder) && is_accessible_dir(downscale_outputs$out_folder)) {
+  if (!is.null(ds_folder) && is_accessible_dir(ds_folder)) {
+    # Isolated per-run input root in tempdir so 1_merged_script.py only sees this run's folder
     isolated_swat_root <- file.path(tempdir(), paste0("swat_input_", tolower(model), "_", tolower(scenario)))
     unlink(isolated_swat_root, recursive = TRUE, force = TRUE)
     dir.create(isolated_swat_root, recursive = TRUE, showWarnings = FALSE)
     target_sub <- file.path(isolated_swat_root, model_ds_folder)
-    linked <- tryCatch(file.symlink(downscale_outputs$out_folder, target_sub), warning = function(w) FALSE, error = function(e) FALSE)
+    linked <- tryCatch(file.symlink(ds_folder, target_sub), warning = function(w) FALSE, error = function(e) FALSE)
     if (!isTRUE(linked) || !dir.exists(target_sub)) {
       dir.create(target_sub, recursive = TRUE, showWarnings = FALSE)
-      tif_files <- list.files(downscale_outputs$out_folder, pattern = "\\.tiff?$", full.names = TRUE, ignore.case = TRUE)
-      if (length(tif_files) > 0) file.copy(tif_files, target_sub, overwrite = TRUE)
+      tif_files <- list.files(ds_folder, pattern = "\\.tiff?$", full.names = TRUE, ignore.case = TRUE)
+      if (length(tif_files) > 0) {
+        copied <- file.copy(tif_files, target_sub, overwrite = TRUE)
+        if (!all(copied)) {
+          stop(sprintf("Failed to stage %d downscaled raster(s) into isolated SWAT+ input root %s.", sum(!copied), target_sub), call. = FALSE)
+        }
+      }
     }
     if (dir.exists(target_sub) && length(list.files(target_sub, pattern = scen_tif_pat, ignore.case = TRUE)) > 0) {
       swat_input_root <- isolated_swat_root
-      cli_alert_info('Isolated SWAT+ input root to current run folder: {model_ds_folder} [{basename(downscale_outputs$out_folder)}]')
+      cli_alert_info('Isolated SWAT+ input root to current run folder: {model_ds_folder} [{basename(ds_folder)}]')
     }
   }
 
   if (!isTRUE(is_trial)) {
-    if (is.null(swat_input_root) || !is_accessible_dir(swat_input_root)) {
+    if (is.null(swat_input_root)) {
       stop(cli::format_error(c(
-        "x" = "Downscaled GeoTIFF rasters matching scenario '{scenario}' for {toupper(model)} not found.",
-        "i" = "Checked: {paste(candidate_input_roots, collapse=', ')}",
-        "!" = "Cross-scenario raster fallback is prohibited by Data Pipelines rules."
+        "x" = "No downscaled land-use GeoTIFFs matching scenario '{scenario}' found in this run's downscaling folder.",
+        "i" = "Expected pattern '{scen_tif_pat}' in: {if (is.null(ds_folder)) '<downscale_outputs$out_folder is NULL>' else ds_folder}",
+        "!" = "Searching other runs, vintages or scenarios is prohibited by Data Pipelines rules."
       )), call. = FALSE)
     }
     cli_alert_success('Verified downscaled input GeoTIFF root for {toupper(model)} ({scenario}): {swat_input_root}')
@@ -325,11 +279,7 @@ run_act4cap_swat_postprocess <- function(model,
     }
     cli_alert_info('Dispatching authentic SWAT+ pipeline: {basename(run_py)} [INPUT_ROOT={swat_input_root}, MODEL={toupper(model)}]...')
     scen_arg <- if (tolower(scenario) %in% c('base', 'baseline')) 'baseline' else scenario
-    dispatch_cmd <- if (basename(run_py) == '0_run_pipeline.py') {
-      sprintf('cd "%s" && python "%s" --scenario "%s" --models "%s"', swat_dir, basename(run_py), scen_arg, toupper(model))
-    } else {
-      sprintf('cd "%s" && python "%s" --scenario "%s"', swat_dir, basename(run_py), scen_arg)
-    }
+    dispatch_cmd <- sprintf('cd "%s" && python "%s" --scenario "%s" --models "%s"', swat_dir, basename(run_py), scen_arg, toupper(model))
     status <- tryCatch({
       system(dispatch_cmd)
     }, error = function(e) {
@@ -388,10 +338,11 @@ run_act4cap_swat_postprocess <- function(model,
     sim_source <- "trial_reference_txtinout"
   } else {
     # Production strictly requires simulation outputs produced inside this scenario's SWAT+ run folder (never defaults_dir/TxtInOut)
+    # Production reads ONLY this run's fresh working outputs (tempdir). The persisted copy under swat_out_dir
+    # is an archive of a previous/this run and must never be read back as a substitute for a failed run.
     cand_txtinouts <- c(
       if (nzchar(model_ds_folder)) file.path(swat_work_root, swat_scen_folder, model_ds_folder, "TxtInOut") else character(0),
-      Sys.glob(file.path(swat_work_root, swat_scen_folder, paste0("*", toupper(model), "*"), "TxtInOut")),
-      if (nzchar(model_ds_folder)) file.path(swat_out_dir, swat_scen_folder, model_ds_folder, "TxtInOut") else character(0)
+      Sys.glob(file.path(swat_work_root, swat_scen_folder, paste0("*", toupper(model), "*"), "TxtInOut"))
     )
     cand_txtinouts <- unique(cand_txtinouts[dir.exists(cand_txtinouts)])
     if (length(cand_txtinouts) == 0) {
@@ -402,33 +353,44 @@ run_act4cap_swat_postprocess <- function(model,
       )))
     }
     target_txtinout <- cand_txtinouts[1]
+    if (length(cand_txtinouts) > 1) {
+      cand_norm <- unique(normalizePath(cand_txtinouts, winslash = "/", mustWork = FALSE))
+      if (length(cand_norm) > 1) {
+        stop(cli::format_error(c(
+          "x" = "Ambiguous SWAT+ run outputs: {length(cand_norm)} TxtInOut folders match scenario '{scenario}' / model '{model}'.",
+          "i" = "Candidates: {paste(cand_norm, collapse = '; ')}",
+          "!" = "Refusing to pick one implicitly; remove stale run folders or set the downscale folder explicitly."
+        )))
+      }
+    }
     sim_source <- "authentic_run_txtinout"
   }
 
-  # Archive raw unmanipulated outputs of swatplus.exe into dedicated subfolder
+  # Archive raw unmanipulated outputs of swatplus.exe into a dedicated subfolder (archive only; never read back).
+  # The folder is emptied first so that files from a previous run can never be mistaken for this run's outputs.
   raw_out_dir <- if (!is.null(fn$swat$raw_outputs_dir)) fn$swat$raw_outputs_dir else file.path(swat_out_dir, "raw_swatplus_outputs")
+  if (!nzchar(raw_out_dir) ||
+      identical(normalizePath(raw_out_dir, winslash = "/", mustWork = FALSE),
+                normalizePath(target_txtinout, winslash = "/", mustWork = FALSE))) {
+    stop(sprintf("Refusing to clear raw archive folder '%s': it is empty or identical to the source TxtInOut.", raw_out_dir), call. = FALSE)
+  }
+  if (dir.exists(raw_out_dir)) unlink(list.files(raw_out_dir, full.names = TRUE, all.files = FALSE), recursive = TRUE)
   if (!dir.exists(raw_out_dir)) dir.create(raw_out_dir, recursive = TRUE)
 
-  # Copy all raw csv, log, and done marker files from TxtInOut into raw_swatplus_outputs/
   raw_files <- list.files(target_txtinout, pattern = "\\.(csv|txt|log|sim|out)$", full.names = TRUE, ignore.case = TRUE)
   if (length(raw_files) > 0) {
-    file.copy(raw_files, raw_out_dir, overwrite = TRUE)
+    copied <- file.copy(raw_files, raw_out_dir, overwrite = TRUE)
+    if (!all(copied)) {
+      stop(sprintf("Failed to archive %d raw SWAT+ output file(s) into %s: %s", sum(!copied), raw_out_dir,
+                   paste(basename(raw_files[!copied]), collapse = ", ")), call. = FALSE)
+    }
     cli_alert_success('Archived {length(raw_files)} raw swatplus.exe output files into: {basename(raw_out_dir)}/')
   }
 
-  wb_file <- file.path(raw_out_dir, 'basin_wb_aa.csv')
-  nb_file <- file.path(raw_out_dir, 'basin_nb_aa.csv')
-  ls_file <- file.path(raw_out_dir, 'basin_ls_aa.csv')
-  sd_file <- file.path(raw_out_dir, 'channel_sd_aa.csv')
-  if (!file.exists(wb_file)) wb_file <- file.path(target_txtinout, 'basin_wb_aa.csv')
-  if (!file.exists(nb_file)) nb_file <- file.path(target_txtinout, 'basin_nb_aa.csv')
-  if (!file.exists(ls_file)) ls_file <- file.path(target_txtinout, 'basin_ls_aa.csv')
-
-  # Check HRU-level authentic output tables directly from swatplus.exe
-  hru_ls_file <- file.path(raw_out_dir, 'hru_ls_aa.csv')
-  hru_wb_file <- file.path(raw_out_dir, 'hru_wb_aa.csv')
-  if (!file.exists(hru_ls_file)) hru_ls_file <- file.path(target_txtinout, 'hru_ls_aa.csv')
-  if (!file.exists(hru_wb_file)) hru_wb_file <- file.path(target_txtinout, 'hru_wb_aa.csv')
+  # Indicators are read from this run's TxtInOut only (single source of truth)
+  wb_file <- file.path(target_txtinout, 'basin_wb_aa.csv')
+  nb_file <- file.path(target_txtinout, 'basin_nb_aa.csv')
+  ls_file <- file.path(target_txtinout, 'basin_ls_aa.csv')
 
   if (!file.exists(wb_file) || !file.exists(nb_file) || !file.exists(ls_file)) {
     stop(cli::format_error(c(
@@ -508,30 +470,10 @@ run_act4cap_swat_postprocess <- function(model,
 
   cli_alert_success('Authentic SWAT+ Basin Responses: Precip={round(precip_val, 1)} mm, Runoff Ratio={runoff_ratio}, Water Yield={round(flo_val, 1)} mm, N Loss={round(n_leach_val, 3)} kg/ha, P Loss={round(p_runoff_val, 4)} kg/ha, Sediment={round(sed_val, 4)} t/ha')
 
-  # 5. Synthesize Regional Summary Table Anchored on Authentic Model Outputs
-  # If HRU-level authentic outputs exist, compute mass balances anchored directly on HRU simulation tables
-  if (file.exists(hru_ls_file) && file.exists(hru_wb_file)) {
-    cli_alert_info('Parsing authentic HRU-level simulation outputs from {basename(hru_ls_file)} and {basename(hru_wb_file)}...')
-    hru_ls_dt <- read_swat_csv(hru_ls_file)
-    hru_wb_dt <- read_swat_csv(hru_wb_file)
-    
-    if (!is.null(hru_ls_dt) && "surqno3" %in% names(hru_ls_dt) && "lat3no3" %in% names(hru_ls_dt)) {
-      n_hru <- mean(hru_ls_dt$surqno3 + hru_ls_dt$lat3no3 + if ("tileno3" %in% names(hru_ls_dt)) hru_ls_dt$tileno3 else 0, na.rm = TRUE)
-      if (is.finite(n_hru) && n_hru > 0) n_leach_val <- n_hru
-    }
-    if (!is.null(hru_ls_dt) && "surqsolp" %in% names(hru_ls_dt) && "lchlabp" %in% names(hru_ls_dt)) {
-      p_hru <- mean(hru_ls_dt$surqsolp + hru_ls_dt$lchlabp, na.rm = TRUE)
-      if (is.finite(p_hru) && p_hru > 0) p_runoff_val <- p_hru
-    }
-    if (!is.null(hru_ls_dt) && "sedyld" %in% names(hru_ls_dt)) {
-      sed_hru <- mean(hru_ls_dt$sedyld, na.rm = TRUE)
-      if (is.finite(sed_hru) && sed_hru > 0) sed_val <- sed_hru
-    }
-    if (!is.null(hru_wb_dt) && "wateryld" %in% names(hru_wb_dt)) {
-      flo_hru <- mean(hru_wb_dt$wateryld, na.rm = TRUE)
-      if (is.finite(flo_hru) && flo_hru > 0) flo_val <- flo_hru
-    }
-  }
+  # 5. Synthesize Regional Summary Table from the basin-level (area-weighted) SWAT+ tables only.
+  # HRU-level tables (hru_*_aa.csv) are archived but deliberately not used for indicators: an unweighted
+  # HRU mean is a different estimator and switching to it conditionally would be an undeclared source change.
+  indicator_source <- "basin_aa"
 
   swat_summary <- lu_dt[, .(
     total_area_km2        = round(sum(cell_area_km2, na.rm = TRUE), 2),
@@ -597,6 +539,8 @@ run_act4cap_swat_postprocess <- function(model,
       tag               = fn$tag,
       swat_dir          = swat_dir,
       txtinout          = target_txtinout,
+      hru_assets_dir    = defaults_dir,
+      indicator_source  = indicator_source,
       simulation_source = sim_source
     )
   ), composite_rds)
@@ -615,6 +559,8 @@ run_act4cap_swat_postprocess <- function(model,
     swat_dir          = swat_out_dir,
     tag               = fn$tag,
     simulation_source = sim_source,
+    indicator_source  = indicator_source,
+    hru_assets_dir    = defaults_dir,
     cached            = FALSE
   ))
 }
