@@ -293,6 +293,9 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
       )
     } else NULL
     downscale_res <- locate_existing_downscaling(m, sc, out_path, gamble_dir_resolved, downscale_output = DOWNSCALE_OUTPUT, job_dir = expected_job_dir)
+    if (is.null(downscale_res$lu_file) || !file.exists(downscale_res$lu_file)) {
+      stop(sprintf("TASK=%s requires existing downscaled outputs for %s (%s), but none were found in %s.", TASK, toupper(m), sc, out_path))
+    }
   }
   
   # Resolve the exact macro input file vintage used for model m

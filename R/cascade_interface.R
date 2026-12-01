@@ -327,39 +327,58 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
     ))
   }
 
-  # 2. Look in <job_dir>/gamble-cascade (and non-_TRIAL sibling) first before scanning all of out_dir
-  pat <- sprintf('DS_.*AgMIP_%s_.*_lu.*\\.(parquet|csv)$', toupper(model))
+  # 2. Look in <job_dir>/gamble-cascade (and non-_TRIAL sibling) first, then targeted gamble-cascade folders ONLY
+  #    NEVER run recursive list.files() across all of out_dir (avoids multi-hour FUSE crawls over SWAT+/rasters).
+  pat <- sprintf('DS_.*AgMIP_%s_.*_lu.*\\.(parquet|csv)$', model)
   job_dirs_to_check <- if (!is.null(job_dir)) {
     unique(c(job_dir, sub("_TRIAL$", "", job_dir)))
   } else {
     character(0)
   }
-  job_roots <- unlist(lapply(job_dirs_to_check, function(jd) c(file.path(jd, "gamble-cascade"), jd)), use.names = FALSE)
+  job_roots <- unlist(lapply(job_dirs_to_check, function(jd) {
+    gc_dir <- file.path(jd, "gamble-cascade")
+    c(gc_dir, Sys.glob(file.path(gc_dir, "DS_*")), jd)
+  }), use.names = FALSE)
   job_roots <- unique(job_roots[vapply(job_roots, is_accessible_dir, logical(1))])
   cands <- character(0)
   for (jr in job_roots) {
-    found <- list.files(jr, pattern = pat, recursive = TRUE, full.names = TRUE)
+    found <- list.files(jr, pattern = pat, recursive = FALSE, full.names = TRUE, ignore.case = TRUE)
     cands <- c(cands, found)
-    if (length(cands[!grepl('_luc', cands)]) > 0) break
+    if (length(cands[!grepl('_luc', cands, ignore.case = TRUE)]) > 0) break
   }
-  cands <- cands[!grepl('_luc', cands)]
+  cands <- cands[!grepl('_luc', cands, ignore.case = TRUE)]
   if (length(cands) == 0) {
-    search_roots <- c(
+    base_roots <- unique(c(
       out_dir,
-      file.path(out_dir, "downscaling"),
-      "T:/ACT4CAP-model-pipeline/03_outputs/downscaling",
-      "W:/ACT4CAP-model-pipeline/03_outputs/downscaling",
-      "/mnt/wdrv/ACT4CAP-model-pipeline/03_outputs/downscaling"
-    )
-    search_roots <- unique(search_roots[dir.exists(search_roots)])
-    for (sr in search_roots) {
-      found <- list.files(sr, pattern = pat, recursive = TRUE, full.names = TRUE)
+      "/mnt/wdrv/ACT4CAP-model-pipeline/03_outputs",
+      "T:/ACT4CAP-model-pipeline/03_outputs",
+      "W:/ACT4CAP-model-pipeline/03_outputs"
+    ))
+    base_roots <- base_roots[vapply(base_roots, is_accessible_dir, logical(1))]
+    targeted_dirs <- unlist(lapply(base_roots, function(br) {
+      m_low <- tolower(model)
+      c(
+        Sys.glob(file.path(br, "*", m_low, "*", "gamble-cascade")),
+        Sys.glob(file.path(br, "*", m_low, "*", "gamble-cascade", "DS_*")),
+        Sys.glob(file.path(br, "downscaling", "*")),
+        file.path(br, "downscaling")
+      )
+    }), use.names = FALSE)
+    targeted_dirs <- unique(targeted_dirs[vapply(targeted_dirs, is_accessible_dir, logical(1))])
+    for (td in targeted_dirs) {
+      found <- list.files(td, pattern = pat, recursive = FALSE, full.names = TRUE, ignore.case = TRUE)
       cands <- c(cands, found)
     }
-    if (length(cands) == 0 && file.exists('/mnt/pdrv/globiom/Projects/DS_AgMIP/DS_results/outputs')) {
-      cands <- list.files('/mnt/pdrv/globiom/Projects/DS_AgMIP/DS_results/outputs', pattern = pat, recursive = TRUE, full.names = TRUE)
+    if (length(cands) == 0 && is_accessible_dir('/mnt/pdrv/globiom/Projects/DS_AgMIP/DS_results/outputs')) {
+      pdrv_dirs <- c(
+        '/mnt/pdrv/globiom/Projects/DS_AgMIP/DS_results/outputs',
+        Sys.glob('/mnt/pdrv/globiom/Projects/DS_AgMIP/DS_results/outputs/*')
+      )
+      for (pd in pdrv_dirs) {
+        cands <- c(cands, list.files(pd, pattern = pat, recursive = FALSE, full.names = TRUE, ignore.case = TRUE))
+      }
     }
-    cands <- cands[!grepl('_luc', cands)]
+    cands <- cands[!grepl('_luc', cands, ignore.case = TRUE)]
   }
   scen_cands <- cands[grepl(sprintf('_lu_%s\\.(parquet|csv)$', tolower(scenario)), basename(cands), ignore.case = TRUE)]
   if (length(scen_cands) > 0) cands <- scen_cands

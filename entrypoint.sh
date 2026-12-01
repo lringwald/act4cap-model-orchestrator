@@ -180,7 +180,8 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
     [ -d "$WORK_DIR/02_postmodels/swatplus/default_hru_shp" ] && rm -rf "$WORK_DIR/02_postmodels/swatplus/default_hru_shp" 2>/dev/null || true
   fi
 
-  chmod -R a+rwX "$WORK_DIR/$OUTPUT_DIR" "$WORK_DIR/02_postmodels" 2>/dev/null || true
+  # Set top-level directory permissions only (NEVER chmod -R across FUSE mounts!)
+  chmod a+rwX "$WORK_DIR/$OUTPUT_DIR" "$WORK_DIR/02_postmodels" 2>/dev/null || true
   if [ ! -L "$OUTPUT_DIR" ]; then
     rm -rf "$OUTPUT_DIR"
     ln -s "$WORK_DIR/$OUTPUT_DIR" "$OUTPUT_DIR"
