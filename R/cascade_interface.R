@@ -327,14 +327,20 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
     ))
   }
 
-  # 2. Look in <job_dir>/gamble-cascade first, then out_dir and legacy downscaling folders (.parquet or .csv)
+  # 2. Look in <job_dir>/gamble-cascade (and non-_TRIAL sibling) first before scanning all of out_dir
   pat <- sprintf('DS_.*AgMIP_%s_.*_lu.*\\.(parquet|csv)$', toupper(model))
-  job_roots <- if (!is.null(job_dir)) c(file.path(job_dir, "gamble-cascade"), job_dir) else character(0)
-  job_roots <- unique(job_roots[dir.exists(job_roots)])
+  job_dirs_to_check <- if (!is.null(job_dir)) {
+    unique(c(job_dir, sub("_TRIAL$", "", job_dir)))
+  } else {
+    character(0)
+  }
+  job_roots <- unlist(lapply(job_dirs_to_check, function(jd) c(file.path(jd, "gamble-cascade"), jd)), use.names = FALSE)
+  job_roots <- unique(job_roots[vapply(job_roots, is_accessible_dir, logical(1))])
   cands <- character(0)
   for (jr in job_roots) {
-    found <- list.files(jr, pattern = pat, recursive = FALSE, full.names = TRUE)
+    found <- list.files(jr, pattern = pat, recursive = TRUE, full.names = TRUE)
     cands <- c(cands, found)
+    if (length(cands[!grepl('_luc', cands)]) > 0) break
   }
   cands <- cands[!grepl('_luc', cands)]
   if (length(cands) == 0) {
@@ -495,7 +501,7 @@ run_act4cap_cascade_downscaling <- function(model,
     if (!dir.exists(trial_dir)) dir.create(trial_dir, recursive = TRUE)
     
     trial_dt <- data.table(
-      ns = c(1L, 1L, 1L, 1L, 2L, 2L),
+      ns = c(130600L, 130600L, 130600L, 130600L, 130599L, 130599L),
       Ns_reg = c('DEU', 'DEU', 'DEU', 'DEU', 'FRA', 'FRA'),
       year = c(2020L, 2020L, 2050L, 2050L, 2020L, 2050L),
       lu = c('CRP|ARA|WHT', 'FOR|MAN', 'CRP|ARA|WHT', 'FOR|MAN', 'CRP|ARA', 'FOR|PRIM'),
@@ -505,7 +511,7 @@ run_act4cap_cascade_downscaling <- function(model,
     cli_alert_success('Created trial downscaling test parquet: {basename(trial_parquet)}')
 
     trial_luc_dt <- data.table(
-      ns = c(1L, 1L, 1L, 1L, 2L, 2L, 2L),
+      ns = c(130600L, 130600L, 130600L, 130600L, 130599L, 130599L, 130599L),
       Ns_reg = c('DEU', 'DEU', 'DEU', 'DEU', 'FRA', 'FRA', 'FRA'),
       year = c(2020L, 2030L, 2040L, 2050L, 2020L, 2030L, 2050L),
       from_class = c('CRP|ARA|WHT', 'CRP|ARA|WHT', 'FOR|MAN', 'GRS', 'CRP|ARA', 'FOR|MAN', 'FOR|MAN'),
