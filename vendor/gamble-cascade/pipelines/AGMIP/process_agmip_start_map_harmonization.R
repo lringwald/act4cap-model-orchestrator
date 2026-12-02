@@ -244,7 +244,9 @@ message(">>> Empirical prior estimated successfully.")
       sum_from <- sum(tmp_from$value)
       sum_to <- sum(tmp_to$value)
       
-      unm_sink <- if ("OLD" %in% active_classes) "OLD" else if ("ONV" %in% active_classes) "ONV" else "OLD"
+      # ONV (Other Natural Vegetation) is the unmanaged natural land where transitions happen;
+      # OLD (bare rock, sand, ice) comes from the start map and must NOT be used as a transition sink.
+      unm_sink <- "ONV"
       # If AgMIP has less area (start map surplus), route it to Natural_unmanaged instead of ballooning agricultural classes
       if (sum_from > sum_to) {
         if (unm_sink %in% tmp_to$lu) {

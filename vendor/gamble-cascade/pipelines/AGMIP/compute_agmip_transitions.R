@@ -171,7 +171,9 @@ empirical_prior <- empirical_prior[value > 0]
 empirical_prior[, from_class := as.character(from_class)]
 empirical_prior[, to_class := as.character(to_class)]
 
-unm_sink <- if ("OLD" %in% temp_data$lu_class) "OLD" else if ("ONV" %in% temp_data$lu_class) "ONV" else if ("NLD" %in% temp_data$lu_class) "NLD" else "OLD"
+# ONV (Other Natural Vegetation) is the unmanaged natural land where transitions happen;
+# OLD (bare rock, sand, ice) comes from the start map and must NOT be used as a transition sink.
+unm_sink <- "ONV"
 
 # Disallow unm_sink → unm_sink self-transitions
 empirical_prior[toupper(from_class) == unm_sink & toupper(to_class) == unm_sink, value := 0]
