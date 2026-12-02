@@ -41,7 +41,7 @@
       "blank": "globiom",
       "scope": "model",
       "label": "Macro Economic Model(s)",
-      "desc": "Which macro-economic model(s) to process: single model ('globiom'), comma-separated models ('globiom,capri'), or 'all' to process all models in parallel across allocated CPU cores.",
+      "desc": "Which macro-economic model(s) to process: single model ('globiom', 'capri', 'magnet'), comma-separated models ('globiom,capri'), or 'all' to process GLOBIOM, CAPRI, and MAGNET in parallel across allocated CPU cores.",
       "tasks": [
         "downscale",
         "swat",
@@ -61,14 +61,10 @@
       "enum": [
         "latest",
         "20261130_GLOBIOM_generic_output_383.csv",
-        "20260916_compr_scens_merge.csv",
+        "CAPRI_act4cap27_results_20261111.csv",
         "20260319_MAGNET_AgMIP_accelerator.csv",
-        "20260305_MAGNET_AgMIP.csv",
-        "20260221_MAGNET_AgMIP_accelerator.csv",
-        "20251218_MAGNET_AgMIP_accelerator.csv",
-        "CAPRI_act4cap27_results_20260518.csv",
-        "CAPRI_act4cap27_results_20260415.csv",
-        "CAPRI_act4cap27_results_20260413.csv"
+        "20260916_compr_scens_merge.csv",
+        "CAPRI_act4cap27_results_20260518.csv"
       ],
       "desc": "Specific macro-economic data vintage to process from the model outputs folder. Select 'latest' to automatically detect the newest date vintage available, or choose a specific vintage from the dropdown menu.",
       "tasks": [
@@ -109,8 +105,6 @@
         "DS_ACT4CAP_AgMIP_GLOBIOM_10km_20261001",
         "DS_ACT4CAP_AgMIP_CAPRI_10km_20261001",
         "DS_ACT4CAP_AgMIP_MAGNET_10km_20261001",
-        "DS_ACT4CAP_AgMIP_IMAGE_10km_20261001",
-        "DS_ACT4CAP_AgMIP_CLUMONDO_10km_20261001",
         "none"
       ],
       "desc": "Select an available pre-computed 10km downscaling output from the target folder (01_downscaling), or 'auto' to automatically match the selected macro model and scenario, or 'none' to force fresh spatial mediation.",
@@ -151,7 +145,7 @@
       "blank": "base",
       "scope": "model",
       "label": "Macro / Policy Scenario(s)",
-      "desc": "Scenario(s) to evaluate: 'base' runs the baseline reference path; 'all' runs all standard scenarios (base, mitigation, diet, biodiversity); or pass comma-separated scenarios (e.g. 'base,mitigation'). Multiple scenarios are executed in parallel across allocated CPU cores.",
+      "desc": "Scenario(s) to evaluate: 'base' (Baseline), 'biodiversity' (Biodiversity), 'techadoption' (TechAdoption), 'techadoption_biodiversity' (TechAdoption+Biodiversity), 'ghg_pricing' (GHG Pricing), 'ghg_pricing_biodiversity' (GHG Pricing+Biodiversity), 'all' for all 6 scenarios, or comma-separated values (e.g. 'base,biodiversity').",
       "tasks": [
         "downscale",
         "swat",

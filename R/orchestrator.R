@@ -140,14 +140,50 @@ if (run_bio_active && !is_accessible_dir(bio_dir_resolved)) {
 # 2. Resolve Macro Models (MACRO_MODEL knob)
 macro_tokens <- trimws(unlist(strsplit(MACRO_MODEL, '[,+ ]')))
 macro_tokens <- macro_tokens[nzchar(macro_tokens)]
-all_macro_models <- c('globiom', 'capri', 'image', 'magnet', 'clumondo')
+all_macro_models <- c('globiom', 'capri', 'magnet')
+bad_models <- setdiff(macro_tokens, c('all', all_macro_models))
+if (length(bad_models) > 0) {
+  stop(sprintf(
+    "Unsupported MACRO_MODEL(s): [%s]. Supported models: %s.",
+    paste(bad_models, collapse = ", "), paste(all_macro_models, collapse = ", ")
+  ), call. = FALSE)
+}
 models_to_run <- if ('all' %in% macro_tokens) all_macro_models else unique(macro_tokens)
 
 # 3. Resolve Scenarios (SCENARIO knob)
-scenario_tokens <- trimws(unlist(strsplit(SCENARIO, '[,+ ]')))
+# Split on comma or semicolon only (not '+' or space, which appear in human-readable labels like 'GHG Pricing+Biodiversity')
+scenario_tokens <- trimws(unlist(strsplit(SCENARIO, '[,;]')))
 scenario_tokens <- scenario_tokens[nzchar(scenario_tokens)]
-all_scenarios <- c('base', 'mitigation', 'diet', 'biodiversity')
-scenarios_to_run <- if ('all' %in% scenario_tokens) all_scenarios else unique(scenario_tokens)
+all_scenarios <- c(
+  'base',
+  'biodiversity',
+  'techadoption',
+  'techadoption_biodiversity',
+  'ghg_pricing',
+  'ghg_pricing_biodiversity'
+)
+normalize_scenario_token <- function(tk) {
+  tl <- tolower(trimws(tk))
+  tl_compact <- gsub("[[:space:]_+]+", "", tl)
+  switch(
+    tl_compact,
+    "baseline"                 = "base",
+    "base"                     = "base",
+    "biodiversity"             = "biodiversity",
+    "biod"                     = "biodiversity",
+    "techadoption"             = "techadoption",
+    "techadoptionbiodiversity" = "techadoption_biodiversity",
+    "techadoptionbiodivesrity" = "techadoption_biodiversity",
+    "ghgpricing"               = "ghg_pricing",
+    "ghgpricingbiodiversity"   = "ghg_pricing_biodiversity",
+    tl
+  )
+}
+scenarios_to_run <- if ('all' %in% tolower(scenario_tokens)) {
+  all_scenarios
+} else {
+  unique(vapply(scenario_tokens, normalize_scenario_token, character(1), USE.NAMES = FALSE))
+}
 
 # 4. Preview / Resolve input vintage & dynamic model/scenario discovery for explicit CSVs
 active_input_file <- if (nzchar(CUSTOM_INPUT_FILE) && CUSTOM_INPUT_FILE != "none") CUSTOM_INPUT_FILE else INPUT_FILE
@@ -160,7 +196,14 @@ if (nzchar(active_input_file) && active_input_file != "latest" &&
     exists("discover_csv_models_and_scenarios")) {
   csv_meta <- discover_csv_models_and_scenarios(vintage_preview$path)
   if ('all' %in% macro_tokens && length(csv_meta$models) > 0) {
-    models_to_run <- csv_meta$models
+    matched_models <- intersect(csv_meta$models, all_macro_models)
+    if (length(matched_models) == 0) {
+      stop(sprintf(
+        "No supported models (%s) found in %s. Found: [%s]",
+        paste(all_macro_models, collapse = ", "), vintage_preview$name, paste(csv_meta$models, collapse = ", ")
+      ), call. = FALSE)
+    }
+    models_to_run <- matched_models
   }
 }
 
@@ -168,14 +211,18 @@ resolve_scenarios_for_model <- function(m_name, raw_tokens, default_scenarios, m
   if (is.null(meta) || length(meta$scenarios_by_model) == 0) return(default_scenarios)
   avail <- meta$scenarios_by_model[[tolower(m_name)]]
   if (is.null(avail) || length(avail) == 0) return(default_scenarios)
-  if ('all' %in% raw_tokens) return(avail)
+  if ('all' %in% tolower(raw_tokens)) {
+    matched <- intersect(all_scenarios, avail)
+    return(if (length(matched) > 0) matched else avail)
+  }
   mapped <- vapply(unique(raw_tokens), function(tk) {
-    tl <- tolower(tk)
+    tl <- tolower(trimws(tk))
     if (tl %in% avail) return(tl)
-    if (tl == "base" && "baseline" %in% avail) return("baseline")
-    if (tl == "baseline" && "base" %in% avail) return("base")
-    if (tl == "biodiversity" && "biod" %in% avail) return("biod")
-    tl
+    canon <- normalize_scenario_token(tl)
+    if (canon %in% avail) return(canon)
+    if (canon == "base" && "baseline" %in% avail) return("baseline")
+    if (canon == "biodiversity" && "biod" %in% avail) return("biod")
+    canon
   }, character(1))
   mapped <- unique(unname(mapped))
   invalid_sc <- setdiff(mapped, avail)
