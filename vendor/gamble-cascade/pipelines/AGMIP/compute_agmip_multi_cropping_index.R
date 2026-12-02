@@ -293,7 +293,7 @@ calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_crop
   max_diff <- max(check_sum$diff, na.rm = TRUE)
   
   if (max_diff > 1e-4) {
-    cli_alert_danger("ERROR in arable crop target derivation: maximum land discrepancy is {max_diff} kha!")
+    stop(sprintf("Arable crop target derivation violated physical land conservation: max discrepancy = %g kha.", max_diff), call. = FALSE)
   } else {
     cli_alert_success("Verified exact physical land conservation across all arable crops + CRP|ARA|OTH (max diff: {format(max_diff, digits=3)} kha).")
   }

@@ -27,7 +27,8 @@ suppressPackageStartupMessages({
 
 is_accessible_dir <- function(path) {
   if (is.null(path) || !nzchar(path)) return(FALSE)
-  if (.Platform$OS.type == "windows" && grepl("^[TWQ]:", path, ignore.case = TRUE)) {
+  if (.Platform$OS.type == "windows" && identical(Sys.getenv("ACT4CAP_SKIP_SMB_PROBES", "0"), "1") &&
+      grepl("^[TWQ]:", path, ignore.case = TRUE)) {
     return(FALSE)
   }
   dir.exists(path)
@@ -267,11 +268,13 @@ write_cell_tabular_data <- function(dt, parquet_path) {
 stage_remote_file_to_local <- function(file_path) {
   if (is.null(file_path) || !nzchar(file_path) || !file.exists(file_path)) return(file_path)
   if (!grepl("^/mnt/", file_path, ignore.case = TRUE)) return(file_path)
-  fsize <- tryCatch(file.info(file_path)$size, error = function(e) NA_real_)
+  finfo <- tryCatch(file.info(file_path), error = function(e) NULL)
+  fsize <- if (!is.null(finfo)) finfo$size else NA_real_
+  fmtime <- if (!is.null(finfo) && !is.na(finfo$mtime)) as.integer(finfo$mtime) else 0L
   if (is.na(fsize) || fsize <= 0) return(file_path)
   local_dir <- file.path(tempdir(), "act4cap_staged")
   if (!dir.exists(local_dir)) dir.create(local_dir, recursive = TRUE, showWarnings = FALSE)
-  local_path <- file.path(local_dir, paste0(as.character(trunc(fsize)), "_", basename(file_path)))
+  local_path <- file.path(local_dir, paste0(as.character(trunc(fsize)), "_", fmtime, "_", basename(file_path)))
   if (file.exists(local_path) && identical(tryCatch(file.info(local_path)$size, error = function(e) -1), fsize)) {
     return(local_path)
   }

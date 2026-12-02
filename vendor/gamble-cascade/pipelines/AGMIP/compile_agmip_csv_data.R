@@ -44,11 +44,6 @@ cache_dir <- "data/intermediate"
 if (!dir.exists(cache_dir)) dir.create(cache_dir, recursive = TRUE)
 csv_tag <- tools::file_path_sans_ext(basename(csv_path))
 cache_file <- file.path(cache_dir, sprintf("agmip_dt_%s_%s.rds", tolower(paste(agmip_model_name, collapse = "_")), csv_tag))
-# Fallback to legacy cache filename if vintage matches default
-if (!file.exists(cache_file)) {
-  legacy_cache <- file.path(cache_dir, sprintf("agmip_dt_%s.rds", tolower(paste(agmip_model_name, collapse = "_"))))
-  if (file.exists(legacy_cache) && grepl("20260916", csv_tag)) cache_file <- legacy_cache
-}
 
 if (file.exists(cache_file)) {
   message(">>> [AgMIP] Loading cached model data from: ", basename(cache_file))
@@ -256,8 +251,20 @@ raw_nld <- dt[variable == "land" & item == "nld", .(
 ), by = .(model, region, Ns_reg, scenario, year = as.integer(year))]
 
 if (nrow(raw_nld) > 0) {
+  if (!file.exists(nld_base_path) || nrow(nb) == 0) {
+    stop(sprintf(
+      "Required NLD baseline share table '%s' not found; invented 80/20 BUI/OLD split is prohibited.",
+      nld_base_path
+    ), call. = FALSE)
+  }
   nld_part <- merge(raw_nld, nb[, .(Ns_reg, share_bui, share_old)], by = "Ns_reg", all.x = TRUE)
-  nld_part[is.na(share_bui), `:=`(share_bui = 0.8, share_old = 0.2)]
+  missing_nld_regs <- unique(nld_part[is.na(share_bui) | is.na(share_old)]$Ns_reg)
+  if (length(missing_nld_regs) > 0) {
+    stop(sprintf(
+      "Missing NLD baseline BUI/OLD shares in '%s' for region(s): %s. Invented 80/20 split is prohibited.",
+      nld_base_path, paste(missing_nld_regs, collapse = ", ")
+    ), call. = FALSE)
+  }
   nld_part[, bui_area_km2 := nld_area_km2 * share_bui]
   nld_part[, old_area_km2 := nld_area_km2 * share_old]
   
@@ -322,13 +329,16 @@ if (file.exists(forest_base_path)) {
   fb <- data.table(Ns_reg = character(0), base_share_man = numeric(0), base_share_prim = numeric(0))
 }
 
-tot_for_dt <- dt[(variable == "land" | variable == "area") & item %in% c("for", "for|man", "for|prim"), .(
-  tot_for_km2 = max(value * area_conv_factor, na.rm = TRUE)
-), by = .(model, region, Ns_reg, scenario, year = as.integer(year))]
+# Deduplicate variable ('land' takes precedence over 'area') before computing forest totals/subclasses
+for_raw <- dt[variable %in% c("land", "area") & item %in% c("for", "for|man", "for|prim")]
+for_raw[, var_prio := fifelse(variable == "land", 1L, 2L)]
+for_dedup <- for_raw[order(var_prio), .(area_km2 = sum(value * area_conv_factor, na.rm = TRUE)),
+                     by = .(model, region, Ns_reg, scenario, year = as.integer(year), item, var_prio)]
+for_dedup <- for_dedup[order(var_prio), .SD[1], by = .(model, region, Ns_reg, scenario, year, item)]
 
-dyn_for <- dt[(variable == "area" | variable == "land") & item %in% c("for|man", "for|prim"), .(
-  area_dyn = sum(value * area_conv_factor, na.rm = TRUE)
-), by = .(model, region, Ns_reg, scenario, year = as.integer(year), item)]
+dyn_for <- for_dedup[item %in% c("for|man", "for|prim"), .(
+  model, region, Ns_reg, scenario, year, item, area_dyn = area_km2
+)]
 
 if (nrow(dyn_for) > 0) {
   dyn_for_wide <- dcast(dyn_for, model + region + Ns_reg + scenario + year ~ item, value.var = "area_dyn", fill = 0)
@@ -341,10 +351,29 @@ if (nrow(dyn_for) > 0) {
                              `for|prim` = numeric(0), sum_dyn = numeric(0))
 }
 
+# Total forest: explicit 'for' if reported, else exact sum of 'for|man' + 'for|prim' (never max())
+for_explicit <- for_dedup[item == "for", .(tot_for_km2 = area_km2), by = .(model, region, Ns_reg, scenario, year)]
+tot_for_dt <- merge(
+  unique(for_dedup[, .(model, region, Ns_reg, scenario, year)]),
+  for_explicit,
+  by = c("model", "region", "Ns_reg", "scenario", "year"),
+  all.x = TRUE
+)
+tot_for_dt <- merge(tot_for_dt, dyn_for_wide, by = c("model", "region", "Ns_reg", "scenario", "year"), all.x = TRUE)
+tot_for_dt[is.na(sum_dyn), sum_dyn := 0]
+tot_for_dt[is.na(`for|man`), `for|man` := 0]
+tot_for_dt[is.na(`for|prim`), `for|prim` := 0]
+tot_for_dt[is.na(tot_for_km2), tot_for_km2 := sum_dyn]
+
 for_targets <- merge(tot_for_dt, fb[, .(Ns_reg, base_share_man, base_share_prim)], by = "Ns_reg", all.x = TRUE)
-for_targets[is.na(base_share_man), `:=`(base_share_man = 0.9, base_share_prim = 0.1)]
-for_targets <- merge(for_targets, dyn_for_wide, by = c("model", "region", "Ns_reg", "scenario", "year"), all.x = TRUE)
-for_targets[is.na(sum_dyn), sum_dyn := 0]
+needs_base_share <- for_targets[!(`for|man` > 0 & `for|prim` > 0) & !(`for|man` > 0 & (tot_for_km2 - `for|man`) > 1e-3)]
+missing_for_regs <- unique(needs_base_share[is.na(base_share_man) | is.na(base_share_prim)]$Ns_reg)
+if (length(missing_for_regs) > 0) {
+  stop(sprintf(
+    "Missing forest baseline MAN/PRIM shares in '%s' for region(s): %s. Invented 90/10 split is prohibited.",
+    forest_base_path, paste(missing_for_regs, collapse = ", ")
+  ), call. = FALSE)
+}
 
 # Compute dynamic or baseline shares
 for_targets[, `:=`(

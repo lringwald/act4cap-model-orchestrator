@@ -31,26 +31,24 @@ if (!exists('construct_act4cap_output_filenames')) {
 }
 
 ensure_act4cap_biodiversity_pkg <- function(bio_dir = 'vendor/ACT4CAPbiodiversity') {
-  if (requireNamespace('ACT4CAPbiodiversity', quietly = TRUE)) {
+  if (!is.null(bio_dir) && nzchar(bio_dir) && dir.exists(bio_dir) && file.exists(file.path(bio_dir, 'DESCRIPTION'))) {
+    if (requireNamespace('devtools', quietly = TRUE)) {
+      devtools::load_all(bio_dir, quiet = TRUE)
+      return(TRUE)
+    }
+    # In containers where devtools is absent, fall back to the installed package ONLY for the vendored path
+    if (basename(bio_dir) == 'ACT4CAPbiodiversity' && requireNamespace('ACT4CAPbiodiversity', quietly = TRUE)) {
+      suppressPackageStartupMessages(library('ACT4CAPbiodiversity', character.only = TRUE))
+      return(TRUE)
+    }
+    stop(sprintf("Cannot load ACT4CAPbiodiversity from '%s': neither devtools nor installed package available.", bio_dir), call. = FALSE)
+  }
+  if (requireNamespace('ACT4CAPbiodiversity', quietly = TRUE) &&
+      (is.null(bio_dir) || !nzchar(bio_dir) || bio_dir %in% c('vendor/ACT4CAPbiodiversity', '/app/vendor/ACT4CAPbiodiversity'))) {
     suppressPackageStartupMessages(library('ACT4CAPbiodiversity', character.only = TRUE))
     return(TRUE)
   }
-  cands <- c(
-    bio_dir,
-    file.path(getwd(), bio_dir),
-    'vendor/ACT4CAPbiodiversity',
-    '/app/vendor/ACT4CAPbiodiversity',
-    '../ACT4CAPbiodiversity'
-  )
-  cands <- unique(cands[dir.exists(cands) & file.exists(file.path(cands, 'DESCRIPTION'))])
-  for (cd in cands) {
-    loaded <- tryCatch({
-      devtools::load_all(cd, quiet = TRUE)
-      TRUE
-    }, error = function(e) FALSE)
-    if (loaded) return(TRUE)
-  }
-  FALSE
+  stop(sprintf("ACT4CAPbiodiversity package directory not found or missing DESCRIPTION: '%s'.", as.character(bio_dir)), call. = FALSE)
 }
 
 run_act4cap_biodiversity_postprocess <- function(model,
@@ -96,8 +94,9 @@ run_act4cap_biodiversity_postprocess <- function(model,
   target_cell_parquet <- fn$biodiversity$cell_parquet
   raster_prefix       <- fn$biodiversity$raster_prefix
 
-  # Check if outputs already exist (unless force = TRUE)
-  if (!force && file.exists(bii_csv) && file.exists(csar_csv) && file.exists(target_cell_parquet)) {
+  # Check if outputs already exist (unless force = TRUE or downscaling was freshly recomputed)
+  upstream_fresh <- identical(downscale_outputs$cached, FALSE)
+  if (!force && !upstream_fresh && file.exists(bii_csv) && file.exists(csar_csv) && file.exists(target_cell_parquet)) {
     cli_alert_success('Reusing existing Biodiversity Link outputs in {basename(bio_out_dir)} [FORCE=0]')
     return(list(
       status         = 'completed',
@@ -129,16 +128,26 @@ run_act4cap_biodiversity_postprocess <- function(model,
   } else if (!is.null(downscale_outputs$luc_file) && file.exists(downscale_outputs$luc_file)) {
     downscale_outputs$luc_file
   } else if (!is.null(downscale_outputs$out_folder) && is_accessible_dir(downscale_outputs$out_folder)) {
-    cands <- list.files(
-      downscale_outputs$out_folder,
-      pattern = sprintf('_luc_%s\\.(parquet|csv)$', tolower(scenario)),
-      full.names = TRUE,
-      ignore.case = TRUE
-    )
-    if (length(cands) > 0) {
+    lu_hint <- downscale_outputs$lu_file
+    if (!is.null(lu_hint) && file.exists(lu_hint) && exists('find_luc_companion')) {
+      find_luc_companion(lu_hint, scenario)
+    } else {
+      cands <- list.files(
+        downscale_outputs$out_folder,
+        pattern = sprintf('_luc_%s\\.(parquet|csv)$', tolower(scenario)),
+        full.names = TRUE,
+        ignore.case = TRUE
+      )
       pqs <- cands[grepl('\\.parquet$', cands, ignore.case = TRUE)]
-      if (length(pqs) > 0) sort(pqs, decreasing = TRUE)[1] else sort(cands, decreasing = TRUE)[1]
-    } else NULL
+      pool <- if (length(pqs) > 0) pqs else cands
+      if (length(pool) > 1) {
+        stop(sprintf(
+          "Ambiguous _luc_%s files in '%s': %s",
+          tolower(scenario), downscale_outputs$out_folder, paste(basename(pool), collapse = ", ")
+        ), call. = FALSE)
+      }
+      if (length(pool) == 1) pool[1] else NULL
+    }
   } else {
     NULL
   }
@@ -190,9 +199,22 @@ run_act4cap_biodiversity_postprocess <- function(model,
       basename(luc_file), paste(missing_luc_cols, collapse = ', ')
     ), call. = FALSE)
   }
-  luc_dt[, ns := as.integer(ns)]
-  luc_dt[, year := as.integer(year)]
-  luc_dt[, value := as.numeric(value)]
+  ns_int <- suppressWarnings(as.integer(luc_dt$ns))
+  yr_int <- suppressWarnings(as.integer(luc_dt$year))
+  val_num <- suppressWarnings(as.numeric(luc_dt$value))
+  if (any(is.na(ns_int)) || any(is.na(yr_int)) || any(is.na(val_num))) {
+    stop(sprintf(
+      "Transition table %s contains non-numeric/NA values in ns (%d NA), year (%d NA), or value (%d NA).",
+      basename(luc_file), sum(is.na(ns_int)), sum(is.na(yr_int)), sum(is.na(val_num))
+    ), call. = FALSE)
+  }
+  if (any(val_num < 0)) {
+    stop(sprintf(
+      "Transition table %s contains %d negative area transition(s) (min=%g).",
+      basename(luc_file), sum(val_num < 0), min(val_num)
+    ), call. = FALSE)
+  }
+  luc_dt[, `:=`(ns = ns_int, year = yr_int, value = val_num)]
   luc_dt <- luc_dt[value > 0]
   if (nrow(luc_dt) == 0) {
     stop(sprintf('No positive land-use transition records in %s for %s (%s).', basename(luc_file), toupper(model), scenario), call. = FALSE)
@@ -244,6 +266,8 @@ run_act4cap_biodiversity_postprocess <- function(model,
   }
 
   # 5. Extract and Standardize Summaries and Cell Tables
+  # Filter out the synthetic pre-initial year (first_year - 10) added internally by ACT4CAPbiodiversity::get_abn_lu()
+  input_years <- sort(unique(luc_dt$year))
   bii_simu_dt  <- as.data.table(bio_calc_res$bii_simu)
   csar_simu_dt <- as.data.table(bio_calc_res$csar_simu)
   bii_reg_dt   <- as.data.table(bio_calc_res$bii)
@@ -260,6 +284,12 @@ run_act4cap_biodiversity_postprocess <- function(model,
   setnames(csar_simu_dt, 'REGION', 'Ns_reg', skip_absent = TRUE)
   setnames(csar_simu_dt, 'score', 'csar_intactness', skip_absent = TRUE)
   setnames(csar_simu_dt, 'extinctions', 'committed_extinctions', skip_absent = TRUE)
+
+  bii_simu_dt  <- bii_simu_dt[year %in% input_years]
+  csar_simu_dt <- csar_simu_dt[year %in% input_years]
+  if ('times' %in% names(bii_reg_dt))  bii_reg_dt  <- bii_reg_dt[times %in% input_years]
+  if ('times' %in% names(csar_reg_dt)) csar_reg_dt <- csar_reg_dt[times %in% input_years]
+  if ('times' %in% names(abn_dt))      abn_dt      <- abn_dt[times %in% input_years]
 
   # Merge cell-level BII and cSAR metrics
   cell_bio <- merge(
@@ -323,7 +353,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
     bio_delta_csar        = csar_intactness - data.table::shift(csar_intactness, n = 1L, type = 'lag')
   ), by = .(ns, Ns_reg)]
   for (dcol in c('bio_delta_bii', 'bio_delta_bii_prod', 'bio_delta_extinctions', 'bio_delta_csar')) {
-    cell_bio[is.na(get(dcol)), (dcol) := 0.0]
+    cell_bio[, (dcol) := fifelse(seq_len(.N) == 1L & is.na(get(dcol)), 0.0, get(dcol)), by = .(ns, Ns_reg)]
   }
 
   # 7. Write BII and cSAR Summary CSVs

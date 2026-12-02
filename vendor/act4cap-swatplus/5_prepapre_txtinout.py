@@ -203,7 +203,9 @@ def process_model(src_model, climate_files):
 
 def prepared_signature(climate_files):
     return (f"scenario={config.SCENARIO}\nrun={config.GCM}\n"
-            f"climate_files={len(climate_files)}\n"
+            f"landuse_scenario={config.LANDUSE_SCENARIO}\n"
+            f"landuse_years={config.LANDUSE_YEARS}\n"
+            f"climate_files={','.join(p.name for p in climate_files)}\n"
             f"period={DAY_START} {YEAR_START} {DAY_END} {YEAR_END} {STEP}\n"
             f"exe={','.join(EXE_FILES)}\n")
 

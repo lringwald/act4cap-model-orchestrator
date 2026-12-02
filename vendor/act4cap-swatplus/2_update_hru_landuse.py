@@ -135,8 +135,10 @@ def find_landuse_raster(lu_dir):
         matches = sorted(p for p in files if pat.search(p.name))
         if matches:
             if len(matches) > 1:
-                print(f"    WARNING: {len(matches)} files for {year}, "
-                      f"using {matches[0].name}")
+                raise RuntimeError(
+                    f"Ambiguous land-use rasters for year {year} in {lu_dir}: "
+                    f"{[p.name for p in matches]}"
+                )
             return year, matches[0]
     return None, None
 
@@ -155,7 +157,7 @@ def read_hrus():
         if match:
             target_id_col = match[0]
         else:
-            candidates = [c for c in gdf.columns if c.strip().upper() in ["HRUS", "HRU", "HRU_ID", "ID", "SUBBASIN"]]
+            candidates = [c for c in gdf.columns if c.strip().upper() in ["HRUS", "HRU", "HRU_ID"]]
             if candidates:
                 target_id_col = candidates[0]
             else:
@@ -386,11 +388,12 @@ def main():
         print(f"    missing in source folder: {', '.join(missing)}")
     if copy_failed:
         print(f"    copy failed for: {', '.join(copy_failed)}")
+    missing_lu_skips = [s for s in skipped if "OVERWRITE=False" not in s[1]]
     already_ok = sum(1 for _, r in skipped if "OVERWRITE=False" in r)
-    if failed or copy_failed or (n_ok == 0 and already_ok == 0):
+    if failed or copy_failed or missing_lu_skips or (n_ok == 0 and already_ok == 0):
         raise SystemExit(
             f"2_update_hru_landuse.py failed: ok={n_ok}, already_ok={already_ok}, "
-            f"failed={len(failed)}, copy_failed={len(copy_failed)}."
+            f"missing_lu={len(missing_lu_skips)}, failed={len(failed)}, copy_failed={len(copy_failed)}."
         )
 
 

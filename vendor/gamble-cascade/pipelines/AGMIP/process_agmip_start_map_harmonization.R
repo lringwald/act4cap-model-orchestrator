@@ -7,7 +7,7 @@ ensure_cascade_engine()
 # 0. Preparation
 # ---------------------------------------------------------------
 if (!exists("paths") || is.null(paths$temp)) {
-  paths <- list(temp = "C:/Users/ringwald/OneDrive - IIASA/R/LAMASUS_downscaling/temp/")
+  stop("process_agmip_start_map_harmonization.R requires paths$temp to be set by the pipeline orchestrator.", call. = FALSE)
 }
 
 ds_res <- if(exists("downscale_resolution")) downscale_resolution else "10km"
@@ -34,6 +34,7 @@ if (!base_yr %in% avail_years && length(avail_years) > 0) {
   message(sprintf(">>> [AgMIP] Base year %s not in targets. Using model's earliest available year %s for start map harmonization.", base_yr, base_yr_harm))
   targets <- targets[year == base_yr_harm]
 } else {
+  base_yr_harm <- base_yr
   targets <- targets[year == base_yr]
 }
 
@@ -319,9 +320,11 @@ message(">>> Empirical prior estimated successfully.")
   
   start_map[, from_class := lu_class]
   
-  # Pixel edge length in km, derived from the resolution tag (e.g. "5km")
+  # Pixel edge length in km, derived strictly from the resolution tag (e.g. "10km")
   pixel_km <- suppressWarnings(as.numeric(gsub("[^0-9.]", "", ds_res)))
-  if (is.na(pixel_km) || pixel_km <= 0) pixel_km <- 5
+  if (is.na(pixel_km) || pixel_km <= 0) {
+    stop(sprintf("Invalid downscale_resolution '%s' in start-map harmonization.", as.character(ds_res)), call. = FALSE)
+  }
   
   temp_pix_from <- start_map[, .(area_km2 = sum(LUM_area_km2, na.rm = TRUE)),
                              by = .(Ns_reg, ns, x_ns, y_ns, from_class)]
@@ -378,7 +381,7 @@ message(">>> Empirical prior estimated successfully.")
     ds_start_map <- rbindlist(list(ds_start_map, pt), use.names = TRUE, fill = TRUE)
   }
 
-  ds_start_map[, times := base_yr]
+  ds_start_map[, times := base_yr_harm]
   ds_start_map[, model := curr_mod]
   ds_start_map[, scenario := curr_scn]
   

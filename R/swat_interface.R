@@ -68,8 +68,9 @@ run_act4cap_swat_postprocess <- function(model,
   target_cell_parquet <- fn$swat$cell_parquet
   raster_prefix       <- fn$swat$raster_prefix
 
-  # Check if output already exists (unless force = TRUE)
-  if (!force && file.exists(out_csv) && file.exists(target_cell_parquet)) {
+  # Check if output already exists (unless force = TRUE or downscaling was freshly recomputed)
+  upstream_fresh <- identical(downscale_outputs$cached, FALSE)
+  if (!force && !upstream_fresh && file.exists(out_csv) && file.exists(target_cell_parquet)) {
     cli_alert_success('Reusing existing SWAT+ water quality summary: {basename(out_csv)} [FORCE=0]')
     return(list(
       status        = 'completed',
@@ -99,17 +100,24 @@ run_act4cap_swat_postprocess <- function(model,
   #   (d) <swat_dir>/default_hru_shp (toolkit-bundled copy)
   swat_dir_norm <- sub("[/\\\\]+$", "", gsub("\\\\", "/", swat_dir))
   env_hru <- trimws(Sys.getenv("ACT4CAP_DEFAULTS_DIR", unset = ""))
-  work_hru <- if (!is.null(work_dir) && nzchar(work_dir)) {
-    file.path(sub("[/\\\\]+$", "", gsub("\\\\", "/", work_dir)), "00_inputs", "swatplus_assets", "default_hru_shp")
-  } else character(0)
-  canonical_hru <- if (grepl("/02_postmodels/swatplus$", swat_dir_norm)) {
-    file.path(sub("/02_postmodels/swatplus$", "", swat_dir_norm), "00_inputs", "swatplus_assets", "default_hru_shp")
-  } else character(0)
-  hru_cands <- unique(c(if (nzchar(env_hru)) env_hru else character(0), work_hru, canonical_hru, file.path(swat_dir_norm, "default_hru_shp")))
-  hru_ok <- vapply(hru_cands, function(d) is_accessible_dir(d) && file.exists(file.path(d, "hrus1.shp")), logical(1))
-  defaults_dir <- if (any(hru_ok)) hru_cands[which(hru_ok)[1]] else hru_cands[length(hru_cands)]
-  if (sum(hru_ok) > 1) {
-    cli_alert_warning("Multiple declared HRU asset paths exist; using highest-precedence: {defaults_dir} (recorded in composite metadata).")
+  if (nzchar(env_hru)) {
+    if (!is_accessible_dir(env_hru) || !file.exists(file.path(env_hru, "hrus1.shp"))) {
+      stop(sprintf("Explicit ACT4CAP_DEFAULTS_DIR is invalid or missing hrus1.shp: '%s'.", env_hru), call. = FALSE)
+    }
+    defaults_dir <- env_hru
+  } else {
+    work_hru <- if (!is.null(work_dir) && nzchar(work_dir)) {
+      file.path(sub("[/\\\\]+$", "", gsub("\\\\", "/", work_dir)), "00_inputs", "swatplus_assets", "default_hru_shp")
+    } else character(0)
+    canonical_hru <- if (grepl("/02_postmodels/swatplus$", swat_dir_norm)) {
+      file.path(sub("/02_postmodels/swatplus$", "", swat_dir_norm), "00_inputs", "swatplus_assets", "default_hru_shp")
+    } else character(0)
+    hru_cands <- unique(c(work_hru, canonical_hru, file.path(swat_dir_norm, "default_hru_shp")))
+    hru_ok <- vapply(hru_cands, function(d) is_accessible_dir(d) && file.exists(file.path(d, "hrus1.shp")), logical(1))
+    defaults_dir <- if (any(hru_ok)) hru_cands[which(hru_ok)[1]] else hru_cands[length(hru_cands)]
+    if (sum(hru_ok) > 1) {
+      cli_alert_warning("Multiple declared HRU asset paths exist; using highest-precedence: {defaults_dir} (recorded in composite metadata).")
+    }
   }
 
   has_toolkit <- is_accessible_dir(swat_dir) && (file.exists(file.path(swat_dir, 'config.py')) || file.exists(file.path(swat_dir, '0_run_pipeline.py')))
@@ -511,7 +519,9 @@ run_act4cap_swat_postprocess <- function(model,
   }
 
   n_leach_val <- if ("lat3no3" %in% names(ls_dt) && "surqno3" %in% names(ls_dt)) {
-    mean(ls_dt$lat3no3 + ls_dt$surqno3 + if ("tileno3" %in% names(ls_dt)) ls_dt$tileno3 else 0, na.rm = TRUE)
+    has_tile <- "tileno3" %in% names(ls_dt)
+    if (!has_tile) cli_alert_info("Column 'tileno3' absent from basin_ls_aa.csv; computing N loss from lat3no3 + surqno3 only.")
+    mean(ls_dt$lat3no3 + ls_dt$surqno3 + if (has_tile) ls_dt$tileno3 else 0, na.rm = TRUE)
   } else if ("no3_gw" %in% names(ls_dt)) {
     mean(ls_dt$no3_gw, na.rm = TRUE)
   } else {

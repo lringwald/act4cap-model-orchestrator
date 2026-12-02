@@ -218,6 +218,9 @@ if os.environ.get("ACT4CAP_SCENARIO"):
         _low = _raw_scen.lower()
         if _low in ("base", "baseline"):
             LANDUSE_SCENARIO = "base"
+        elif "_landuse_" in _low:
+            _lu_part = _low.split("_landuse_", 1)[1]
+            LANDUSE_SCENARIO = "base" if _lu_part in ("base", "baseline") else _lu_part
         elif _low not in SCENARIOS and "climate" not in _low:
             LANDUSE_SCENARIO = _low
 
@@ -248,8 +251,8 @@ _env_years = (os.environ.get("ACT4CAP_LANDUSE_YEARS")
 if _env_years and _env_years.strip().lower() != "all":
     _yr_tokens = [int(y) for y in re.findall(r"\d{4}", _env_years)]
     if _yr_tokens:
-        # Prioritize requested years first, keeping standard fallback order after
-        LANDUSE_YEARS = _yr_tokens + [y for y in LANDUSE_YEARS if y not in _yr_tokens]
+        # Strictly honor requested years (no silent fallback to older years)
+        LANDUSE_YEARS = _yr_tokens
 
 # 0_run_pipeline.py --ssps / --gcms ("|"-separated)
 if os.environ.get("ACT4CAP_SSPS"):
@@ -491,8 +494,10 @@ def shared_status():
                or not any((MODELS_ROOT / m / "management_tables").glob("*"))]
     if missing:
         return False, f"no management tables for {', '.join(missing)}"
-    if f"LANDUSE_YEARS={LANDUSE_YEARS}" not in text:
-        return False, "settings changed (land-use years)"
+    expected_sig = shared_signature().strip()
+    saved_sig = "\n".join(text.splitlines()[1:]).strip()
+    if saved_sig != expected_sig:
+        return False, "settings changed (INPUT_ROOT / LANDUSE_SCENARIO / LANDUSE_YEARS / MODELS)"
     return True, f"built {text.splitlines()[0]}"
 
 

@@ -62,7 +62,7 @@ get_abdlnd <- function(data,
     group_by(ns) %>% reframe(times=times,value=cumsum(value)) %>% ungroup()
   
   # Abandoned cropland
-  abn_crplnd <- results %>% filter(str_detect("^CRP", lu.from), 
+  abn_crplnd <- results %>% filter(str_detect(lu.from, "^CRP"), 
                                    lu.to == natcat) %>%
     mutate(lu.from ="CRP") %>% group_by(REGION,ns,lu.from, lu.to, times) %>% 
     summarise(value = sum(value, na.rm=TRUE)) %>% ungroup() %>% 
@@ -74,15 +74,15 @@ get_abdlnd <- function(data,
     mutate(lu.to="AbnCrpLnd") %>% relocate(times, .before=ns)
   
   # Abandoned grassland
-  abn_grslnd <- results %>% filter(str_detect("^GRS", lu.from), lu.to %in% natcat) %>%
+  abn_grslnd <- results %>% filter(str_detect(lu.from, "^GRS"), lu.to %in% natcat) %>%
     tidyr::complete(REGION = unique(results$REGION),
                     times  = unique(results$times),
                     ns     = unique(results$ns),lu.from,lu.to) %>% replace_na(list(value=0))%>%
     group_by(REGION,ns,lu.from) %>% reframe(times=times,value=cumsum(value)) %>%
     mutate(lu.to="AbnGrsLnd") %>% relocate(times, .before=ns)
   
-  # Abandoned managed forests
-  abn_mngfor <- results %>% filter(str_detect("^FOR", lu.from),lu.to %in% natcat)  %>%
+  # Abandoned managed forests (exclude FOR|PRIM -> OLD so primary forest loss is not misclassified as managed forest abandonment)
+  abn_mngfor <- results %>% filter(str_detect(lu.from, "^FOR"), lu.from != "FOR|PRIM", lu.to %in% natcat)  %>%
     mutate(lu.from ="FOR") %>% group_by(REGION,ns,lu.from, lu.to, times) %>% 
     summarise(value = sum(value, na.rm=TRUE)) %>% ungroup() %>% 
     tidyr::complete(REGION = unique(results$REGION),
@@ -124,7 +124,7 @@ get_abdlnd <- function(data,
     # mutate(value=value*forest_share) %>%
     # dplyr::select(-c(forest_share,nonforest_share)) %>% 
     arrange(ns,times) %>%
-    spread(times,value) %>% drop_na()
+    spread(times, value, fill = 0)
   
   if(nrow(restored) > 0){
     restored <- restored %>% 
@@ -226,9 +226,9 @@ process_csar <- function(x,lc_class, eco_map, csar_coefs){
     anti_join(lc_class, by = "LC")
   
   if (nrow(missing_lc) > 0) {
-    warning("LC classes not found in lc_class: ",
-            paste(missing_lc$LC, collapse = ", "),
-            " | area affected: ", round(sum(missing_lc$area)), call. = FALSE)
+    stop("LC classes not found in lc_class (process_bii): ",
+         paste(missing_lc$LC, collapse = ", "),
+         " | area affected: ", round(sum(missing_lc$area), 4), call. = FALSE)
   }
   out <- x %>%
     left_join(lc_class %>% select(LC, "LUclass"="LC_csar"), by="LC") %>% 
@@ -257,9 +257,9 @@ process_bii <- function(x, lc_class, bii_coefs){
     anti_join(lc_class, by = "LC")
   
   if (nrow(missing_lc) > 0) {
-    warning("LC classes not found in lc_class: ",
-            paste(missing_lc$LC, collapse = ", "),
-            " | area affected: ", round(sum(missing_lc$area)), call. = FALSE)
+    stop("LC classes not found in lc_class (process_bii): ",
+         paste(missing_lc$LC, collapse = ", "),
+         " | area affected: ", round(sum(missing_lc$area), 4), call. = FALSE)
   }
   
   out <- x %>%
@@ -563,13 +563,18 @@ get_biodiversity <- function(data,
     # %>% 
     #   filter(! ecoregion %in% my_excluded_ers) 
     
-    # Calculate extinctions at ecoregion level
+    # Calculate extinctions at ecoregion level (never assign score=1.0 to cells with 0 matched ecoregion area)
     csar_simu <- results_csar %>%
       group_by(REGION,times,ns) %>%
-      summarise(extinctions=sum(extinctions, na.rm=TRUE),
-                value = sum(value,na.rm=TRUE)) %>% ungroup() %>%
-      mutate(score=1-extinctions) %>% 
-      mutate(score=ifelse(score <0,0,score)) %>% mutate(ScenNr=scen)
+      summarise(
+        has_cf      = any(!is.na(extinctions)),
+        extinctions = ifelse(has_cf, sum(extinctions, na.rm = TRUE), NA_real_),
+        value       = sum(value, na.rm = TRUE),
+        .groups     = "drop"
+      ) %>%
+      select(-has_cf) %>%
+      mutate(score = ifelse(is.na(extinctions) | value <= 0, NA_real_, pmax(1 - extinctions, 0)),
+             ScenNr = scen)
     
     # Calculate total extinctions
     csar_REGION <- results_csar %>%

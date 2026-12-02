@@ -63,7 +63,9 @@ run_agmip_inputs_downscaling <- function() {
   scen_name <- if (exists("safe_scen_chunk")) safe_scen_chunk else if (exists("scen_chunk")) scen_chunk else "base"
   prefix <- if (exists("output_prefix")) output_prefix else paste0("DS_AgMIP_", toupper(current_model_cfg$agmip_model_name), "_10km_", format(Sys.Date(), "%Y%m%d"))
   base_out <- if (exists("paths") && !is.null(paths$output_dir)) paths$output_dir else if (!is.null(current_model_cfg$output_dir)) current_model_cfg$output_dir else "data/outputs"
-  out_dir <- if (grepl(prefix, base_out)) base_out else file.path(base_out, prefix)
+  out_dir <- if (grepl(prefix, base_out) || identical(basename(base_out), "gamble-cascade") ||
+                 identical(Sys.getenv("AGMIP_DIRECT_OUTPUT_DIR", ""), "1") ||
+                 isTRUE(get0(".OUTPUT_DIR_READY", envir = .GlobalEnv))) base_out else file.path(base_out, prefix)
   if (!dir.exists(out_dir)) dir.create(out_dir, recursive = TRUE)
 
   model_tag <- if (exists("current_model_cfg") && !is.null(current_model_cfg$agmip_model_name)) {
@@ -93,17 +95,10 @@ run_agmip_inputs_downscaling <- function() {
     } else if (file.exists(fallback_lu)) {
       lu_file <- fallback_lu
     } else {
-      cands <- list.files(out_dir, pattern = "^DS_.*_lu.*\\.(parquet|csv)$", full.names = TRUE)
-      if (length(cands) == 0 && exists("paths") && !is.null(paths$output_dir)) {
-        cands <- list.files(paths$output_dir, pattern = "(AgMIP|compr_scens).*_lu.*\\.(parquet|csv)$", recursive = TRUE, full.names = TRUE)
-      }
-      cands <- cands[!grepl("_luc|test|subset", basename(cands), ignore.case = TRUE)]
-      if (length(cands) > 0) {
-        pq_cands <- cands[grepl("\\.parquet$", cands, ignore.case = TRUE)]
-        lu_file <- if (length(pq_cands) > 0) sort(pq_cands, decreasing = TRUE)[1] else sort(cands, decreasing = TRUE)[1]
-      } else {
-        stop("Downscaled Land Use output file not found: ", lu_file)
-      }
+      stop(sprintf(
+        "Downscaled Land Use output file not found for %s (%s): '%s'. Cross-model/cross-scenario globbing is prohibited.",
+        toupper(model_tag), scen_name, lu_file
+      ), call. = FALSE)
     }
   }
 
@@ -137,18 +132,8 @@ run_agmip_inputs_downscaling <- function() {
   # 2. Load Macro Model Targets from Step 1 Intermediates
   # ---------------------------------------------------------------
   cli_alert_info("Loading macro model targets from Step 1...")
-  oth_params <- tryCatch(read_intermediate("other_parameters", apply_filters = FALSE), error = function(e) {
-    cands <- list.files(paths$temp, pattern = paste0("^other_parameters.*", toupper(model_tag), ".*\\.(rds|qs)$"), full.names = TRUE)
-    if (length(cands) == 0) cands <- list.files(paths$temp, pattern = "^other_parameters.*\\.(rds|qs)$", full.names = TRUE)
-    cands <- cands[!grepl("manual_run", basename(cands))]
-    if (length(cands) > 0) qs2::qs_read(sort(cands, decreasing = TRUE)[1]) else NULL
-  })
-  prod_targets <- tryCatch(read_intermediate("OUTPUT_targets", apply_filters = FALSE), error = function(e) {
-    cands <- list.files(paths$temp, pattern = paste0("^OUTPUT_targets.*", toupper(model_tag), ".*\\.(rds|qs)$"), full.names = TRUE)
-    if (length(cands) == 0) cands <- list.files(paths$temp, pattern = "^OUTPUT_targets.*\\.(rds|qs)$", full.names = TRUE)
-    cands <- cands[!grepl("manual_run", basename(cands))]
-    if (length(cands) > 0) qs2::qs_read(sort(cands, decreasing = TRUE)[1]) else NULL
-  })
+  oth_params <- read_intermediate("other_parameters", apply_filters = FALSE)
+  prod_targets <- read_intermediate("OUTPUT_targets", apply_filters = FALSE)
 
   # Filter to current scenario and model
   f_sub <- data.table()
@@ -190,12 +175,12 @@ run_agmip_inputs_downscaling <- function() {
   # Residual / aggregate items (e.g. OCR, general CRP/ARA) are distributed
   # across all remaining crop types and land lacking explicit input targets.
   # ---------------------------------------------------------------
-  allocate_variable_with_fallback <- function(ds_dt, target_table, target_unit_factor = 1.0) {
+  allocate_variable_with_fallback <- function(ds_dt, target_table, target_unit_factor = 1.0, allow_negative = FALSE) {
     if (is.null(target_table) || nrow(target_table) == 0) {
       return(list(total = rep(0, nrow(ds_dt)), intensity = rep(0, nrow(ds_dt))))
     }
 
-    t_clean <- target_table[!is.na(value) & value >= 0, .(
+    t_clean <- target_table[!is.na(value) & (allow_negative | value >= 0), .(
       target_value = sum(value, na.rm = TRUE) * target_unit_factor
     ), by = .(Ns_reg, year = as.integer(year), item = tolower(item))]
 
@@ -280,8 +265,8 @@ run_agmip_inputs_downscaling <- function() {
         alloc_leaf   <- dt_work[Ns_reg == reg & year == yr & is_leaf == TRUE, sum(crp_area_km2 * rate, na.rm = TRUE)]
         unalloc_area <- dt_work[Ns_reg == reg & year == yr & (is_leaf == FALSE | is.na(is_leaf)) & !is.na(matched_item), sum(crp_area_km2, na.rm = TRUE)]
         
-        residual <- max(top_target - alloc_leaf, 0)
-        r_val <- if (residual > 1e-6 && unalloc_area > 1e-6) residual / unalloc_area else 0.0
+        residual <- if (allow_negative) (top_target - alloc_leaf) else max(top_target - alloc_leaf, 0)
+        r_val <- if (abs(residual) > 1e-6 && unalloc_area > 1e-6) residual / unalloc_area else 0.0
         data.table(Ns_reg = reg, year = yr, rem_rate = r_val)
       }))
       dt_work[rem_rates, on = .(Ns_reg, year), rem_rate := i.rem_rate]
@@ -329,10 +314,10 @@ run_agmip_inputs_downscaling <- function() {
   }
 
   # 5.1 Nitrogen Indicators
-  # FRTN (Total Fertilizer N)
+  # FRTN (Total Fertilizer N): use explicit frtn if reported; ONLY sum frtin+frton when frtn is absent (never double-count!)
   if (has_var("frtn") || (has_var("frtin") && has_var("frton"))) {
     cli_alert_success("Allocating FRTN (Total Fertilizer Nitrogen)...")
-    f_n_table <- get_var_table(c("frtn", "frtin", "frton"))
+    f_n_table <- if (has_var("frtn")) get_var_table("frtn") else get_var_table(c("frtin", "frton"))
     res_n <- allocate_variable_with_fallback(ds_crop_inputs, f_n_table, target_unit_factor = 1000000) # 1000 t -> kg
     ds_crop_inputs[, Total_N_tons := res_n$total / 1000]
     ds_crop_inputs[, N_total_kg_ha := res_n$intensity / 100]
@@ -345,10 +330,6 @@ run_agmip_inputs_downscaling <- function() {
     res_min <- allocate_variable_with_fallback(ds_crop_inputs, f_min_table, target_unit_factor = 1000000)
     ds_crop_inputs[, Total_N_mineral_tons := res_min$total / 1000]
     ds_crop_inputs[, N_mineral_kg_ha := res_min$intensity / 100]
-  } else if ("Total_N_tons" %in% names(ds_crop_inputs) && !has_var("frton")) {
-    # If only frtn is reported (no split), mineral N defaults to total N
-    ds_crop_inputs[, Total_N_mineral_tons := Total_N_tons]
-    ds_crop_inputs[, N_mineral_kg_ha := N_total_kg_ha]
   }
 
   # FRTON (Organic Fertilizer N)
@@ -360,20 +341,20 @@ run_agmip_inputs_downscaling <- function() {
     ds_crop_inputs[, N_organic_kg_ha := res_org$intensity / 100]
   }
 
-  # NBAL (Gross Nitrogen Balance)
+  # NBAL (Gross Nitrogen Balance — legitimately negative in nutrient-deficit regions)
   if (has_var("nbal")) {
     cli_alert_success("Allocating NBAL (Gross Nitrogen Balance)...")
     f_nbal_table <- get_var_table("nbal")
-    res_nbal <- allocate_variable_with_fallback(ds_crop_inputs, f_nbal_table, target_unit_factor = 1000000)
+    res_nbal <- allocate_variable_with_fallback(ds_crop_inputs, f_nbal_table, target_unit_factor = 1000000, allow_negative = TRUE)
     ds_crop_inputs[, Total_N_balance_tons := res_nbal$total / 1000]
     ds_crop_inputs[, N_balance_kg_ha := res_nbal$intensity / 100]
   }
 
   # 5.2 Phosphorus Indicators
-  # FRTP (Total Fertilizer P)
+  # FRTP (Total Fertilizer P): use explicit frtp if reported; ONLY sum frtip+frtop when frtp is absent (never double-count!)
   if (has_var("frtp") || (has_var("frtip") && has_var("frtop"))) {
     cli_alert_success("Allocating FRTP (Total Fertilizer Phosphorus)...")
-    f_p_table <- get_var_table(c("frtp", "frtip", "frtop"))
+    f_p_table <- if (has_var("frtp")) get_var_table("frtp") else get_var_table(c("frtip", "frtop"))
     res_p <- allocate_variable_with_fallback(ds_crop_inputs, f_p_table, target_unit_factor = 1000000)
     ds_crop_inputs[, Total_P_tons := res_p$total / 1000]
     ds_crop_inputs[, P_total_kg_ha := res_p$intensity / 100]
@@ -386,9 +367,6 @@ run_agmip_inputs_downscaling <- function() {
     res_pmin <- allocate_variable_with_fallback(ds_crop_inputs, f_pmin_table, target_unit_factor = 1000000)
     ds_crop_inputs[, Total_P_mineral_tons := res_pmin$total / 1000]
     ds_crop_inputs[, P_mineral_kg_ha := res_pmin$intensity / 100]
-  } else if ("Total_P_tons" %in% names(ds_crop_inputs) && !has_var("frtop")) {
-    ds_crop_inputs[, Total_P_mineral_tons := Total_P_tons]
-    ds_crop_inputs[, P_mineral_kg_ha := P_total_kg_ha]
   }
 
   # FRTOP (Organic Fertilizer P)
@@ -400,11 +378,11 @@ run_agmip_inputs_downscaling <- function() {
     ds_crop_inputs[, P_organic_kg_ha := res_porg$intensity / 100]
   }
 
-  # PBAL (Gross Phosphorus Balance)
+  # PBAL (Gross Phosphorus Balance — legitimately negative in nutrient-deficit regions)
   if (has_var("pbal")) {
     cli_alert_success("Allocating PBAL (Gross Phosphorus Balance)...")
     f_pbal_table <- get_var_table("pbal")
-    res_pbal <- allocate_variable_with_fallback(ds_crop_inputs, f_pbal_table, target_unit_factor = 1000000)
+    res_pbal <- allocate_variable_with_fallback(ds_crop_inputs, f_pbal_table, target_unit_factor = 1000000, allow_negative = TRUE)
     ds_crop_inputs[, Total_P_balance_tons := res_pbal$total / 1000]
     ds_crop_inputs[, P_balance_kg_ha := res_pbal$intensity / 100]
   }
@@ -444,7 +422,7 @@ run_agmip_inputs_downscaling <- function() {
   val_report <- data.table()
 
   if ("Total_N_tons" %in% names(ds_crop_inputs)) {
-    f_n_table <- get_var_table(c("frtn", "frtin", "frton"))
+    f_n_table <- if (has_var("frtn")) get_var_table("frtn") else get_var_table(c("frtin", "frton"))
     # Priority: crp -> agr -> tot -> sum of items
     crp_n_targets <- f_n_table[item == "crp", .(target_N_1000t = sum(value, na.rm=TRUE)), by = .(Ns_reg, year)]
     if (nrow(crp_n_targets) == 0) crp_n_targets <- f_n_table[item == "agr", .(target_N_1000t = sum(value, na.rm=TRUE)), by = .(Ns_reg, year)]
@@ -457,7 +435,11 @@ run_agmip_inputs_downscaling <- function() {
       val_n[, error_N_pct := round((downscaled_N_1000t - target_N_1000t) / (target_N_1000t + 1e-9) * 100, 4)]
       val_report <- val_n
       max_err_n <- max(abs(val_n[!is.na(error_N_pct)]$error_N_pct), na.rm = TRUE)
-      cli_alert_success("Total Nitrogen mass conservation: Max error = {max_err_n}% across all countries and years.")
+      if (is.finite(max_err_n) && max_err_n > 1.0) {
+        cli_alert_danger("Total Nitrogen mass conservation warning: Max error = {max_err_n}% across countries/years.")
+      } else {
+        cli_alert_success("Total Nitrogen mass conservation: Max error = {max_err_n}% across all countries and years.")
+      }
     }
   }
 
@@ -539,9 +521,10 @@ run_agmip_inputs_downscaling <- function() {
   if (exists("template_custom") && !is.null(template_custom)) {
     template_rst <- template_custom
   } else {
-    mg_pq <- list.files("data/aux_files/", pattern = "one_kmID_master_mapping_.*\\.parquet", full.names = TRUE)
+    if (!exists("resolve_grid_mapping_file", mode = "function")) source("scripts/core/grid_mapping.R")
+    mg_pq <- resolve_grid_mapping_file()   # newest mapping vintage by name unless config.R names one
     if (length(mg_pq) > 0) {
-      mg <- as.data.table(arrow::read_parquet(sort(mg_pq, decreasing = TRUE)[1], col_select = c("EEA_10kmID", "x_10kmID", "y_10kmID"), memory_map = FALSE))
+      mg <- as.data.table(arrow::read_parquet(mg_pq, col_select = c("EEA_10kmID", "x_10kmID", "y_10kmID"), memory_map = FALSE))
       mg_u <- unique(mg, by = "EEA_10kmID")
       template_rst <- terra::rast(data.frame(x = mg_u$x_10kmID, y = mg_u$y_10kmID, z = mg_u$EEA_10kmID), type = "xyz")
       names(template_rst) <- "EEA_10kmID"
@@ -604,13 +587,27 @@ run_agmip_inputs_downscaling <- function() {
       } else if (grepl("Water_mm", nm)) {
         row_res[[nm]] <- sum(Total_Water_m3, na.rm = TRUE) / pmax(sum(crp_area_km2[Total_Water_m3 > 0], na.rm = TRUE) * 1e6, 1e-9) * 1000
       } else {
-        # Rate indicators (kg/ha)
-        ton_col <- gsub("_kg_ha$", "_tons", nm)
+        # Rate indicators (kg/ha): explicit mass-column mapping (never fall back to unweighted crop mean)
+        rate_to_ton_map <- c(
+          N_total_kg_ha     = "Total_N_tons",
+          N_mineral_kg_ha   = "Total_N_mineral_tons",
+          N_organic_kg_ha   = "Total_N_organic_tons",
+          N_balance_kg_ha   = "Total_N_balance_tons",
+          P_total_kg_ha     = "Total_P_tons",
+          P_mineral_kg_ha   = "Total_P_mineral_tons",
+          P_organic_kg_ha   = "Total_P_organic_tons",
+          P_balance_kg_ha   = "Total_P_balance_tons",
+          Pest_kg_ha        = "Total_Pest_tons",
+          Pesth_kg_ha       = "Total_Pesth_tons",
+          Pesticide_kg_ha   = "Total_Pesticide_tons"
+        )
+        ton_col <- if (nm %in% names(rate_to_ton_map)) unname(rate_to_ton_map[[nm]]) else gsub("_kg_ha$", "_tons", nm)
         if (!ton_col %in% names(ds_crop_inputs)) ton_col <- paste0("Total_", gsub("_kg_ha$", "_tons", nm))
         if (ton_col %in% names(ds_crop_inputs)) {
-          row_res[[nm]] <- (sum(get(ton_col), na.rm = TRUE) * 1000) / pmax(sum(crp_area_km2[get(ton_col) > 0], na.rm = TRUE) * 100, 1e-9)
+          tot_crp_ha <- sum(crp_area_km2, na.rm = TRUE) * 100
+          row_res[[nm]] <- if (tot_crp_ha > 1e-9) (sum(get(ton_col), na.rm = TRUE) * 1000) / tot_crp_ha else NA_real_
         } else {
-          row_res[[nm]] <- mean(get(nm), na.rm = TRUE)
+          stop(sprintf("Cannot compute area-weighted rate for '%s': paired mass column '%s' not found.", nm, ton_col), call. = FALSE)
         }
       }
     }

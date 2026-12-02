@@ -26,7 +26,7 @@ get_param <- function(key, default = NULL) {
   val <- Sys.getenv(key, unset = '')
   if (nzchar(val)) return(val)
   if (file.exists('config/config.json')) {
-    cfg <- tryCatch(jsonlite::fromJSON('config/config.json'), error = function(e) list())
+    cfg <- jsonlite::fromJSON('config/config.json')
     if (!is.null(cfg[[key]])) return(as.character(cfg[[key]]))
   }
   return(default)
@@ -75,33 +75,31 @@ if (startsWith(work_dir_resolved, "/mnt/wdrv") && .Platform$OS.type == "windows"
   }
 }
 
-# Auto-resolve downscaling suite directory
+# Resolve downscaling suite directory strictly (no silent fallback to unrelated dev checkouts)
 gamble_dir_resolved <- GAMBLE_DIR
-if (startsWith(CASCADE_ENGINE_SOURCE, "snapshot:")) {
-  snap_id <- sub("^snapshot:", "", CASCADE_ENGINE_SOURCE)
-  snap_candidates <- c(
-    file.path(work_dir_resolved, "01_interimmodel", "snapshots", snap_id),
-    file.path("/mnt/wdrv/ACT4CAP-model-pipeline/01_interimmodel/snapshots", snap_id),
-    file.path("T:/ACT4CAP-model-pipeline/01_interimmodel/snapshots", snap_id)
-  )
-  for (scand in snap_candidates) {
-    if (is_accessible_dir(scand)) { gamble_dir_resolved <- scand; break }
+if (startsWith(gamble_dir_resolved, "/mnt/wdrv") && .Platform$OS.type == "windows") {
+  if (is_accessible_dir("T:/ACT4CAP-model-pipeline")) {
+    gamble_dir_resolved <- sub("^/mnt/wdrv/?", "T:/", gamble_dir_resolved)
+  } else if (is_accessible_dir("W:/ACT4CAP-model-pipeline")) {
+    gamble_dir_resolved <- sub("^/mnt/wdrv/?", "W:/", gamble_dir_resolved)
   }
 }
-if (!is_accessible_dir(gamble_dir_resolved)) {
-  for (cand in c(
-    'T:/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade',
-    '/mnt/wdrv/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade',
-    'W:/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade',
-    'g:/My Drive/R/gamble-cascade',
-    'g:/My Drive/R/cascadinggamble-core',
-    'Q:/gamble-cascade',
-    'Q:/cascadinggamble-core',
-    '../gamble-cascade',
-    '../cascadinggamble-core'
-  )) {
-    if (is_accessible_dir(cand)) { gamble_dir_resolved <- cand; break }
+if (startsWith(CASCADE_ENGINE_SOURCE, "snapshot:")) {
+  snap_id <- sub("^snapshot:", "", CASCADE_ENGINE_SOURCE)
+  snap_path <- file.path(work_dir_resolved, "01_interimmodel", "snapshots", snap_id)
+  if (!is_accessible_dir(snap_path)) {
+    stop(sprintf(
+      "Requested CASCADE_ENGINE_SOURCE='%s' snapshot directory not found: '%s'. Silent fallback to live/dev checkouts is prohibited.",
+      CASCADE_ENGINE_SOURCE, snap_path
+    ), call. = FALSE)
   }
+  gamble_dir_resolved <- snap_path
+}
+if (!is_accessible_dir(gamble_dir_resolved)) {
+  stop(sprintf(
+    "CASCADING_GAMBLE_DIR is not accessible: '%s'. Set CASCADING_GAMBLE_DIR explicitly; silent fallback to other paths is prohibited.",
+    gamble_dir_resolved
+  ), call. = FALSE)
 }
 
 # Auto-resolve SWAT+ directory across cluster and Windows mount points
@@ -210,7 +208,12 @@ if (nzchar(active_input_file) && active_input_file != "latest" &&
 resolve_scenarios_for_model <- function(m_name, raw_tokens, default_scenarios, meta) {
   if (is.null(meta) || length(meta$scenarios_by_model) == 0) return(default_scenarios)
   avail <- meta$scenarios_by_model[[tolower(m_name)]]
-  if (is.null(avail) || length(avail) == 0) return(default_scenarios)
+  if (is.null(avail) || length(avail) == 0) {
+    stop(sprintf(
+      "Model %s has no LAND rows in %s. Available models: [%s]",
+      toupper(m_name), vintage_preview$name, paste(meta$models, collapse = ", ")
+    ), call. = FALSE)
+  }
   if ('all' %in% tolower(raw_tokens)) {
     matched <- intersect(all_scenarios, avail)
     return(if (length(matched) > 0) matched else avail)
@@ -301,16 +304,14 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
       trial = TRIAL,
       force = FORCE,
       input_file = active_input_file,
+      input_dir = INPUT_DIR,
       downscale_output = DOWNSCALE_OUTPUT,
       run_date = RUN_DATE,
       version_tag = VERSION_TAG
     )
   } else {
     cli::cli_alert_info('  [Step 1/3] Skipping Spatial Mediation (TASK={TASK}). Locating existing mediated maps...')
-    job_vintage <- tryCatch(
-      resolve_macro_model_vintage(active_input_file, model = m, input_dir = INPUT_DIR, gamble_dir = gamble_dir_resolved),
-      error = function(e) NULL
-    )
+    job_vintage <- resolve_macro_model_vintage(active_input_file, model = m, input_dir = INPUT_DIR, gamble_dir = gamble_dir_resolved)
     expected_job_dir <- if (!is.null(job_vintage$name)) {
       construct_job_dir(
         out_dir = out_path,

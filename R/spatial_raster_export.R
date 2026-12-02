@@ -40,29 +40,13 @@ normalize_grid_resolution <- function(resolution = '10km') {
 
 # Search for master mapping parquet across container, cluster FUSE mount, and local paths
 find_master_grid_parquet <- function(gamble_dir = NULL) {
-  # 1. Direct check if gamble_dir is provided
-  if (!is.null(gamble_dir) && nzchar(gamble_dir)) {
-    aux_d <- file.path(gamble_dir, 'data', 'aux_files')
+  aux_candidates <- unique(c(
+    if (!is.null(gamble_dir) && nzchar(gamble_dir)) file.path(gamble_dir, 'data', 'aux_files') else character(0),
+    if (nzchar(Sys.getenv('CASCADING_GAMBLE_DIR', ''))) file.path(Sys.getenv('CASCADING_GAMBLE_DIR'), 'data', 'aux_files') else character(0)
+  ))
+  for (aux_d in aux_candidates) {
     if (is_accessible_dir(aux_d)) {
       found <- list.files(aux_d, pattern = 'one_kmID_master_mapping_.*\\.parquet$', full.names = TRUE)
-      if (length(found) > 0) return(sort(found, decreasing = TRUE)[1])
-    }
-  }
-
-  cands <- c(
-    if (nzchar(Sys.getenv('CASCADING_GAMBLE_DIR', ''))) file.path(Sys.getenv('CASCADING_GAMBLE_DIR'), 'data', 'aux_files'),
-    '/tmp/gamble-cascade-live/data/aux_files',
-    '/mnt/wdrv/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade/data/aux_files',
-    'g:/My Drive/R/cascadinggamble-core/data/aux_files',
-    '../cascadinggamble-core/data/aux_files',
-    'data/aux_files',
-    'inputs/aux_files',
-    'T:/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade/data/aux_files',
-    'W:/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade/data/aux_files'
-  )
-  for (cd in cands) {
-    if (!is.null(cd) && nzchar(cd) && is_accessible_dir(cd)) {
-      found <- list.files(cd, pattern = 'one_kmID_master_mapping_.*\\.parquet$', full.names = TRUE)
       if (length(found) > 0) return(sort(found, decreasing = TRUE)[1])
     }
   }
@@ -186,8 +170,15 @@ export_indicators_to_geotiff <- function(cell_dt,
     m <- merge(lookup[, .(grid_id, x_coord, y_coord)], dt_yr, by.x = 'grid_id', by.y = 'ns', all.x = TRUE)
     setorder(m, x_coord, y_coord)
 
+    missing_inds <- setdiff(indicator_cols, names(m))
+    if (length(missing_inds) > 0) {
+      stop(sprintf(
+        "Requested GeoTIFF indicator column(s) missing from cell_dt for year %s: %s",
+        yr, paste(missing_inds, collapse = ", ")
+      ), call. = FALSE)
+    }
+
     for (ind in indicator_cols) {
-      if (!(ind %in% names(m))) next
 
       has_res <- grepl('[0-9]+km', prefix, ignore.case = TRUE)
       tif_name <- if (has_res) {

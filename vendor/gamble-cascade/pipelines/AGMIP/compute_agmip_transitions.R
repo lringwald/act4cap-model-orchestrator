@@ -171,7 +171,7 @@ empirical_prior <- empirical_prior[value > 0]
 empirical_prior[, from_class := as.character(from_class)]
 empirical_prior[, to_class := as.character(to_class)]
 
-unm_sink <- if ("NLD" %in% temp_data$lu_class) "NLD" else if ("ONV" %in% temp_data$lu_class) "ONV" else "NLD"
+unm_sink <- if ("OLD" %in% temp_data$lu_class) "OLD" else if ("ONV" %in% temp_data$lu_class) "ONV" else if ("NLD" %in% temp_data$lu_class) "NLD" else "OLD"
 
 # Disallow unm_sink → unm_sink self-transitions
 empirical_prior[toupper(from_class) == unm_sink & toupper(to_class) == unm_sink, value := 0]
@@ -232,12 +232,12 @@ temp_net_fill <- temp_data[, .(model, scenario, Ns_reg, year,
 transitions <- rbindlist(list(transitions, temp_net_fill), use.names = TRUE, fill = TRUE)
 
 transitions <- transitions[, .(value = sum(value)), by = .(model, scenario, Ns_reg, year, from_class, to_class)]
-transitions <- transitions[value > 0.001]
+transitions <- transitions[value > 1e-9]
 
-# Inject identical base year transitions (start map defines the base year state)
-base_year <- available_years[1]
-temp_base_targets <- temp_targets[year == base_year]
-transitions_base <- temp_base_targets[, .(model, scenario, Ns_reg, year = base_year,
+# Inject identical base year transitions per (model, scenario) (models can have distinct base years)
+base_yrs <- temp_targets[, .(base_year = min(year)), by = .(model, scenario)]
+temp_base_targets <- merge(temp_targets, base_yrs, by.x = c("model", "scenario", "year"), by.y = c("model", "scenario", "base_year"))
+transitions_base <- temp_base_targets[, .(model, scenario, Ns_reg, year,
                                           from_class = lu_class, to_class = lu_class,
                                           value = area_km2)]
 transitions <- rbindlist(list(transitions, transitions_base), use.names = TRUE, fill = TRUE)

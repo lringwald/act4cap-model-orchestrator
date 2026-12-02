@@ -114,16 +114,17 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
       PROV_SRC="shared_workspace:${GAMBLE_TARGET}"
       echo ">>> Seeded /tmp/gamble-cascade-live scripts from shared workspace ($GAMBLE_TARGET)"
     fi
-    # Refresh from GitHub only in live/freeze mode (never in vendored mode)
+    # Refresh from GitHub only in live/freeze mode (never in vendored mode); replace cleanly without dirty overlay
     if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ]; then
-      if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --recursive https://github.com/lringwald/gamble-cascade.git /tmp/gamble-cascade-git 2>/dev/null; then
+      if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --recursive https://github.com/lringwald/gamble-cascade.git /tmp/gamble-cascade-git; then
         GIT_SHA="$(git -C /tmp/gamble-cascade-git rev-parse --short HEAD 2>/dev/null || echo live)"
-        cp -rf /tmp/gamble-cascade-git/. /tmp/gamble-cascade-live/
-        rm -rf /tmp/gamble-cascade-git
+        rm -rf /tmp/gamble-cascade-live
+        mv /tmp/gamble-cascade-git /tmp/gamble-cascade-live
         PROV_SRC="github_live:${GIT_SHA}"
         echo ">>> Refreshed /tmp/gamble-cascade-live from live GitHub repository (${GIT_SHA})"
       else
-        echo ">>> Notice: GitHub clone unreachable; executing pinned container copy (${PROV_SRC})"
+        rm -rf /tmp/gamble-cascade-git 2>/dev/null || true
+        echo ">>> WARNING: GitHub clone of gamble-cascade failed; falling back to pinned container copy (${PROV_SRC})" >&2
       fi
     fi
     printf '%s\n' "$PROV_SRC" > /tmp/gamble-cascade-live/.resolved_provenance
@@ -178,12 +179,15 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
       echo ">>> Seeded /tmp/swatplus-live from container image (/app/vendor/act4cap-swatplus, ${SWAT_SHA})"
     fi
     if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ]; then
-      if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 https://github.com/lringwald/act4cap-swatplus.git /tmp/swatplus-git 2>/dev/null; then
+      if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 https://github.com/lringwald/act4cap-swatplus.git /tmp/swatplus-git; then
         SWAT_GIT_SHA="$(git -C /tmp/swatplus-git rev-parse --short HEAD 2>/dev/null || echo live)"
-        cp -rf /tmp/swatplus-git/. /tmp/swatplus-live/
-        rm -rf /tmp/swatplus-git
+        rm -rf /tmp/swatplus-live
+        mv /tmp/swatplus-git /tmp/swatplus-live
         SWAT_PROV="github_live:${SWAT_GIT_SHA}"
         echo ">>> Refreshed /tmp/swatplus-live from live GitHub repository (${SWAT_GIT_SHA})"
+      else
+        rm -rf /tmp/swatplus-git 2>/dev/null || true
+        echo ">>> WARNING: GitHub clone of act4cap-swatplus failed; falling back to pinned container copy (${SWAT_PROV})" >&2
       fi
     fi
     printf '%s\n' "$SWAT_PROV" > /tmp/swatplus-live/.resolved_provenance

@@ -131,33 +131,46 @@ resolve_macro_model_vintage <- function(input_file = "", model = "globiom", inpu
 }
 
 discover_csv_models_and_scenarios <- function(csv_path) {
-  empty_res <- list(models = character(0), scenarios_by_model = list(), all_scenarios = character(0))
-  if (is.null(csv_path) || !nzchar(csv_path) || !file.exists(csv_path)) return(empty_res)
-  if (!grepl("\\.csv$", csv_path, ignore.case = TRUE)) return(empty_res)
+  if (is.null(csv_path) || !nzchar(csv_path) || !file.exists(csv_path)) {
+    stop(sprintf("Macro input CSV not found: '%s'.", as.character(csv_path)), call. = FALSE)
+  }
+  if (!grepl("\\.csv$", csv_path, ignore.case = TRUE)) {
+    return(list(models = character(0), scenarios_by_model = list(), all_scenarios = character(0)))
+  }
 
   local_csv <- stage_remote_file_to_local(csv_path)
-  hdr <- tryCatch(names(data.table::fread(local_csv, nrows = 0L, showProgress = FALSE)), error = function(e) character(0))
-  if (length(hdr) == 0) return(empty_res)
+  hdr <- names(data.table::fread(local_csv, nrows = 0L, showProgress = FALSE))
+  if (length(hdr) == 0) {
+    stop(sprintf("Macro input CSV '%s' has no header columns.", basename(csv_path)), call. = FALSE)
+  }
 
   idx <- match(c("model", "scenario", "variable"), tolower(trimws(hdr)))
-  if (any(is.na(idx))) return(empty_res)
+  if (any(is.na(idx))) {
+    stop(sprintf(
+      "Macro input CSV '%s' lacks required column(s): %s",
+      basename(csv_path), paste(c("model", "scenario", "variable")[is.na(idx)], collapse = ", ")
+    ), call. = FALSE)
+  }
 
-  dt_meta <- tryCatch(
-    data.table::fread(local_csv, select = idx, showProgress = FALSE),
-    error = function(e) NULL
-  )
-  if (is.null(dt_meta) || nrow(dt_meta) == 0) return(empty_res)
+  dt_meta <- data.table::fread(local_csv, select = idx, showProgress = FALSE)
+  if (is.null(dt_meta) || nrow(dt_meta) == 0) {
+    stop(sprintf("Macro input CSV '%s' contains 0 rows.", basename(csv_path)), call. = FALSE)
+  }
 
   data.table::setnames(dt_meta, c("model", "scenario", "variable"))
   dt_meta <- dt_meta[tolower(trimws(as.character(variable))) == "land"]
-  if (nrow(dt_meta) == 0) return(empty_res)
+  if (nrow(dt_meta) == 0) {
+    stop(sprintf("Macro input CSV '%s' contains no LAND rows.", basename(csv_path)), call. = FALSE)
+  }
 
   dt_meta[, `:=`(
     model = tolower(trimws(as.character(model))),
     scenario = tolower(trimws(as.character(scenario)))
   )]
   pairs <- unique(dt_meta[nzchar(model) & nzchar(scenario), .(model, scenario)])
-  if (nrow(pairs) == 0) return(empty_res)
+  if (nrow(pairs) == 0) {
+    stop(sprintf("Macro input CSV '%s' has no valid (model, scenario) pairs for LAND.", basename(csv_path)), call. = FALSE)
+  }
 
   sc_by_m <- split(pairs$scenario, pairs$model)
   sc_by_m <- lapply(sc_by_m, unique)
@@ -211,16 +224,32 @@ ensure_downscale_parquet <- function(lu_file, model, scenario, out_dir) {
 find_luc_companion <- function(lu_path, scenario) {
   if (is.null(lu_path) || !file.exists(lu_path)) return(NULL)
   f_dir <- dirname(lu_path)
+  # 1. Exact stem match first (replaces _lu_ with _luc_ on the same run stem)
+  exact_stem <- sub('_lu_', '_luc_', basename(lu_path), ignore.case = TRUE)
+  exact_cands <- unique(c(
+    file.path(f_dir, sub('\\.(csv|parquet)$', '.parquet', exact_stem, ignore.case = TRUE)),
+    file.path(f_dir, exact_stem)
+  ))
+  exact_cands <- exact_cands[file.exists(exact_cands)]
+  if (length(exact_cands) > 0) return(exact_cands[1])
+
+  # 2. Fall back to single unambiguous _luc_<scenario> in the same folder
   cands <- list.files(
     f_dir,
     pattern = sprintf('_luc_%s\\.(parquet|csv)$', tolower(scenario)),
     full.names = TRUE,
     ignore.case = TRUE
   )
-  if (length(cands) > 0) {
-    pqs <- cands[grepl('\\.parquet$', cands, ignore.case = TRUE)]
-    if (length(pqs) > 0) sort(pqs, decreasing = TRUE)[1] else sort(cands, decreasing = TRUE)[1]
-  } else NULL
+  if (length(cands) == 0) return(NULL)
+  pqs <- cands[grepl('\\.parquet$', cands, ignore.case = TRUE)]
+  chosen_pool <- if (length(pqs) > 0) pqs else cands
+  if (length(chosen_pool) > 1) {
+    stop(sprintf(
+      "Ambiguous _luc_%s companion files in '%s': %s",
+      tolower(scenario), f_dir, paste(basename(chosen_pool), collapse = ", ")
+    ), call. = FALSE)
+  }
+  chosen_pool[1]
 }
 
 locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, downscale_output = "auto", job_dir = NULL) {
@@ -250,9 +279,18 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
           ignore.case = TRUE
         )
         found <- found[!grepl('_luc', found, ignore.case = TRUE)]
+        found_m <- found[grepl(sprintf('_%s_', tolower(model)), basename(found), ignore.case = TRUE)]
+        if (length(found_m) > 0) found <- found_m
         if (length(found) > 0) {
           parquet_f <- found[grepl('\\.parquet$', found, ignore.case = TRUE)]
-          lu_raw <- if (length(parquet_f) > 0) parquet_f[1] else found[1]
+          pool <- if (length(parquet_f) > 0) parquet_f else found
+          if (length(pool) > 1) {
+            stop(sprintf(
+              'Ambiguous downscaling files in explicit DOWNSCALE_OUTPUT "%s" for %s (%s): %s',
+              tc, toupper(model), scenario, paste(basename(pool), collapse = ", ")
+            ), call. = FALSE)
+          }
+          lu_raw <- pool[1]
           lu_file <- ensure_downscale_parquet(lu_raw, model, scenario, out_dir)
           luc_file <- find_luc_companion(lu_file, scenario)
           cli_alert_success('Selected explicit downscaling output: {basename(lu_file)} [{dirname(lu_file)}]')
@@ -305,14 +343,10 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
     ))
   }
 
-  # 2. Look in <job_dir>/gamble-cascade (and non-_TRIAL sibling) first, then targeted gamble-cascade folders ONLY
-  #    NEVER run recursive list.files() across all of out_dir (avoids multi-hour FUSE crawls over SWAT+/rasters).
-  pat <- sprintf('DS_.*AgMIP_%s_.*_lu.*\\.(parquet|csv)$', model)
-  job_dirs_to_check <- if (!is.null(job_dir)) {
-    unique(c(job_dir, sub("_TRIAL$", "", job_dir)))
-  } else {
-    character(0)
-  }
+  # 2. Strictly search ONLY inside this run's job_dir (no cross-vintage, cross-run, or TRIAL->PROD fallback).
+  #    To reuse outputs from a different run or vintage, pass DOWNSCALE_OUTPUT explicitly.
+  pat <- sprintf('DS_.*AgMIP_%s_.*_lu_%s\\.(parquet|csv)$', model, tolower(scenario))
+  job_dirs_to_check <- if (!is.null(job_dir) && nzchar(job_dir)) job_dir else character(0)
   job_roots <- unlist(lapply(job_dirs_to_check, function(jd) {
     gc_dir <- file.path(jd, "gamble-cascade")
     c(gc_dir, Sys.glob(file.path(gc_dir, "DS_*")), jd)
@@ -322,51 +356,19 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
   for (jr in job_roots) {
     found <- list.files(jr, pattern = pat, recursive = FALSE, full.names = TRUE, ignore.case = TRUE)
     cands <- c(cands, found)
-    if (length(cands[!grepl('_luc', cands, ignore.case = TRUE)]) > 0) break
   }
-  cands <- cands[!grepl('_luc', cands, ignore.case = TRUE)]
-  if (length(cands) == 0) {
-    base_roots <- unique(c(
-      out_dir,
-      "/mnt/wdrv/ACT4CAP-model-pipeline/03_outputs",
-      "T:/ACT4CAP-model-pipeline/03_outputs",
-      "W:/ACT4CAP-model-pipeline/03_outputs"
-    ))
-    base_roots <- base_roots[vapply(base_roots, is_accessible_dir, logical(1))]
-    targeted_dirs <- unlist(lapply(base_roots, function(br) {
-      m_low <- tolower(model)
-      c(
-        Sys.glob(file.path(br, "*", m_low, "*", "gamble-cascade")),
-        Sys.glob(file.path(br, "*", m_low, "*", "gamble-cascade", "DS_*")),
-        Sys.glob(file.path(br, "downscaling", "*")),
-        file.path(br, "downscaling")
-      )
-    }), use.names = FALSE)
-    targeted_dirs <- unique(targeted_dirs[vapply(targeted_dirs, is_accessible_dir, logical(1))])
-    for (td in targeted_dirs) {
-      found <- list.files(td, pattern = pat, recursive = FALSE, full.names = TRUE, ignore.case = TRUE)
-      cands <- c(cands, found)
-    }
-    if (length(cands) == 0 && is_accessible_dir('/mnt/pdrv/globiom/Projects/DS_AgMIP/DS_results/outputs')) {
-      pdrv_dirs <- c(
-        '/mnt/pdrv/globiom/Projects/DS_AgMIP/DS_results/outputs',
-        Sys.glob('/mnt/pdrv/globiom/Projects/DS_AgMIP/DS_results/outputs/*')
-      )
-      for (pd in pdrv_dirs) {
-        cands <- c(cands, list.files(pd, pattern = pat, recursive = FALSE, full.names = TRUE, ignore.case = TRUE))
-      }
-    }
-    cands <- cands[!grepl('_luc', cands, ignore.case = TRUE)]
-  }
-  cands <- cands[grepl(sprintf('_lu_%s\\.(parquet|csv)$', tolower(scenario)), basename(cands), ignore.case = TRUE)]
+  cands <- unique(cands[!grepl('_luc', cands, ignore.case = TRUE)])
   if (length(cands) > 0) {
     # Prioritize .parquet over .csv if available
     parquet_cands <- cands[grepl('\\.parquet$', cands, ignore.case = TRUE)]
-    lu_raw <- if (length(parquet_cands) > 0) {
-      sort(parquet_cands, decreasing = TRUE)[1]
-    } else {
-      sort(cands, decreasing = TRUE)[1]
+    pool <- if (length(parquet_cands) > 0) parquet_cands else cands
+    if (length(pool) > 1) {
+      stop(sprintf(
+        "Ambiguous downscaled land-use files in job_dir '%s' for %s (%s): %s",
+        job_dir, toupper(model), scenario, paste(basename(pool), collapse = ", ")
+      ), call. = FALSE)
     }
+    lu_raw <- pool[1]
     lu_file <- ensure_downscale_parquet(lu_raw, model, scenario, out_dir)
     luc_file <- find_luc_companion(lu_file, scenario)
     cli_alert_success('Located downscaled land-use file: {basename(lu_file)} [{dirname(lu_file)}]')
@@ -408,6 +410,7 @@ run_act4cap_cascade_downscaling <- function(model,
                                            trial = FALSE,
                                            force = FALSE,
                                            input_file = "latest",
+                                           input_dir = "00_inputs/macro_models",
                                            downscale_output = "auto",
                                            run_date = NULL,
                                            version_tag = NULL) {
@@ -418,7 +421,7 @@ run_act4cap_cascade_downscaling <- function(model,
   vintage_info <- resolve_macro_model_vintage(
     input_file = if (is.null(input_file) || !nzchar(input_file)) "latest" else input_file,
     model = model,
-    input_dir = "00_inputs/macro_models",
+    input_dir = input_dir,
     gamble_dir = gamble_dir
   )
 
@@ -448,26 +451,14 @@ run_act4cap_cascade_downscaling <- function(model,
     }
   }
 
-  # 2. Check if gamble-cascade / cascadinggamble-core exists
-  cand_paths <- c(
-    '/tmp/gamble-cascade-live',
-    gamble_dir,
-    '/app/vendor/gamble-cascade',
-    'T:/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade',
-    '/mnt/wdrv/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade',
-    'W:/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade',
-    'g:/My Drive/R/gamble-cascade',
-    'g:/My Drive/R/cascadinggamble-core',
-    '../gamble-cascade',
-    '../cascadinggamble-core',
-    '/app/gamble-cascade',
-    '/app/cascadinggamble-core'
-  )
-  valid_gamble <- cand_paths[dir.exists(cand_paths)][1]
-  
-  if (is.na(valid_gamble) || is.null(valid_gamble)) {
-    stop('Cascade downscaling directory not found. Pre-computed fallback is prohibited.')
+  # 2. Verify declared gamble-cascade directory strictly (no silent override or dev-checkout fallback)
+  if (is.null(gamble_dir) || !nzchar(gamble_dir) || !is_accessible_dir(gamble_dir)) {
+    stop(sprintf(
+      "Cascade downscaling directory not accessible: '%s'. Silent fallback to other paths is prohibited.",
+      as.character(gamble_dir)
+    ), call. = FALSE)
   }
+  valid_gamble <- gamble_dir
   
   # 3. In trial mode, generate standardized lightweight test slice (.parquet standard)
   if (is_trial) {
@@ -501,7 +492,7 @@ run_act4cap_cascade_downscaling <- function(model,
       Ns_reg = c('DEU', 'DEU', 'DEU', 'DEU', 'FRA', 'FRA'),
       year = c(2020L, 2020L, 2050L, 2050L, 2020L, 2050L),
       lu = c('CRP|ARA|WHT', 'FOR|MAN', 'CRP|ARA|WHT', 'FOR|MAN', 'CRP|ARA', 'FOR|PRIM'),
-      crp_area_km2 = c(45.5, 30.2, 50.0, 28.1, 60.0, 40.0)
+      area_km2 = c(45.5, 30.2, 50.0, 28.1, 60.0, 40.0)
     )
     write_cell_tabular_data(trial_dt, trial_parquet)
     cli_alert_success('Created trial downscaling test parquet: {basename(trial_parquet)}')
@@ -553,7 +544,7 @@ run_act4cap_cascade_downscaling <- function(model,
       scenario = tolower(scenario)
     )]
     dt_cache <- unique(dt_cache)
-    tryCatch(saveRDS(dt_cache, agmip_cache_path), error = function(e) NULL)
+    safe_saveRDS(dt_cache, agmip_cache_path)
     rm(dt_cache)
     gc(verbose = FALSE)
   }

@@ -80,10 +80,7 @@ def process_model(datazone):
     except OSError:
         raise SkipModel("the specified model at {0} is invalid".format(wkdir))
 
-    try:
-        os.makedirs("management_tables")
-    except:
-        pass
+    os.makedirs("management_tables", exist_ok=True)
 
     os.chdir("management_tables")
     # hru landuses spcifically agrl
@@ -311,7 +308,7 @@ def process_model(datazone):
     conditions = numb_years + 8
     alternatives = numb_years + 2
     actions = numb_years*2 + 3
-    conditions_irr = numb_years + 4
+    conditions_irr = numb_years + 9
     alternatives_irr = numb_years + 4
     actions_irr = numb_years*2 + 4
     lum_dtl = 'lum.dtl'
@@ -411,6 +408,8 @@ def process_model(datazone):
                 l_padding('grain', 14) + l_padding('n', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding(
                 'n', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding('y', 4) + l_padding('n', 4) + '\n'
             community_plant['agrl_lum_{}'.format(h)] = 'corn_comm'
+        else:
+            raise ValueError(f"Unsupported rainfed crop code {plant_harv_dict[h][0][0]!r} for HRU {h}")
 
         line6 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('1.00000', 16) + l_padding(
             '>', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
@@ -653,7 +652,7 @@ def process_model(datazone):
             line32 = l_padding('jday', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('{}'.format(plant_harv_dict_irr[h][1][4])+'0000', 16) + l_padding(
                 '=', 10) + l_padding('=', 10) + l_padding('=', 10) + l_padding('=', 10) + l_padding('=', 10) + l_padding('=', 10) + l_padding('-', 10) + l_padding('>', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
             line33 = l_padding('jday', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('{}'.format(plant_harv_dict_irr[h][2][4])+'0000', 16) + l_padding(
-                '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('=', 10) + l_padding('-', 10) + l_padding('>', 10) + l_padding('-', 10) + '\n'
+                '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('=', 10) + l_padding('-', 10) + l_padding('<', 10) + l_padding('-', 10) + '\n'
             line42 = l_padding('plant', 27) + l_padding('hru', 12) + l_padding('0', 9) + l_padding('plant_sugc', 22) + l_padding('sugc', 12) + l_padding('0.00000', 12) + l_padding('1.00000', 11) + l_padding(
                 'null', 14) + l_padding('y', 4) + l_padding('y', 4) + l_padding('y', 4) + l_padding('y', 4) + l_padding('y', 4) + l_padding('y', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding('n', 4) + '\n'
             line43 = l_padding('harvest_kill', 27) + l_padding('hru', 12) + l_padding('0', 9) + l_padding('grain_harv', 22) + l_padding('sugc', 12) + l_padding('0.00000', 12) + l_padding('1.00000', 11) + \
@@ -683,19 +682,31 @@ def process_model(datazone):
                 l_padding('n', 4) + l_padding('n', 4) + l_padding('y', 4) + \
                 l_padding('y', 4) + l_padding('n', 4) + '\n'
             community_plant['agrl_lum_{}'.format(h)] = 'corn_comm'
+        else:
+            raise ValueError(f"Unsupported irrigated crop code {plant_harv_dict_irr[h][0][0]!r} for HRU {h}")
 
-        line34 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('1.00000', 16) + l_padding(
-            '=', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+        line34 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('0.00000', 16) + l_padding(
+            '>', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+        line34a = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('10.00000', 16) + l_padding(
+            '<', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
         line35 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('9.00000', 16) + l_padding(
-            '-', 10) + l_padding('=', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+            '-', 10) + l_padding('>', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+        line35a = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('19.00000', 16) + l_padding(
+            '-', 10) + l_padding('<', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
         line36 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('18.00000', 16) + l_padding(
-            '-', 10) + l_padding('-', 10) + l_padding('=', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+            '-', 10) + l_padding('-', 10) + l_padding('>', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+        line36a = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('28.00000', 16) + l_padding(
+            '-', 10) + l_padding('-', 10) + l_padding('<', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
         line37 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('27.00000', 16) + l_padding(
-            '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('=', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+            '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('>', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+        line37a = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('36.00000', 16) + l_padding(
+            '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('<', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
         line38 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('35.00000', 16) + l_padding(
-            '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('=', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+            '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('>', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+        line38a = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('41.00000', 16) + l_padding(
+            '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('<', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
         line39 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('40.00000', 16) + l_padding(
-            '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('=', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
+            '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('>', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + '\n'
         line40 = l_padding('year_rot', 27) + l_padding('hru', 12) + l_padding('0', 15) + l_padding('null', 21) + l_padding('-', 8) + l_padding('45.00000', 16) + l_padding(
             '-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('-', 10) + l_padding('>', 10) + '\n'
         line41 = l_padding('act_typ', 27) + l_padding('obj', 6) + l_padding('obj_num', 21) + l_padding('name', 16) + l_padding(
@@ -731,7 +742,7 @@ def process_model(datazone):
         line56 = l_padding('rot_reset', 27) + l_padding('hru', 12) + l_padding('0', 12) + l_padding('reset_1', 21) + l_padding('null', 11) + l_padding('1.00000', 11) + l_padding('0.00000', 11) + \
             l_padding('null', 14) + l_padding('n', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding(
             'n', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding('n', 4) + l_padding('y', 4) + '\n'+'\n'
-        g.write(line29), g.write(line30), g.write(line31), g.write(line_xx), g.write(line32), g.write(line33), g.write(line34), g.write(line35), g.write(line36), g.write(line37), g.write(line38), g.write(line39), g.write(line40), g.write(line41), g.write(line42), g.write(
+        g.write(line29), g.write(line30), g.write(line31), g.write(line_xx), g.write(line32), g.write(line33), g.write(line34), g.write(line34a), g.write(line35), g.write(line35a), g.write(line36), g.write(line36a), g.write(line37), g.write(line37a), g.write(line38), g.write(line38a), g.write(line39), g.write(line40), g.write(line41), g.write(line42), g.write(
             line43), g.write(line_yy), g.write(line44), g.write(line45), g.write(line46), g.write(line47), g.write(line48), g.write(line49), g.write(line50), g.write(line51), g.write(line52), g.write(line53), g.write(line54), g.write(line55), g.write(line56)
         # managament file - irrigated hrus
         mf5 = l_padding('agrl_{}'.format(h), 34) + l_padding('0',
@@ -777,52 +788,52 @@ def process_model(datazone):
                 lum = l_padding(agrl_line_6a[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6a[1], 13) + l_padding(agrl_line_6a[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6a[4], 17) + l_padding(agrl_line_6a[5], 25) + l_padding(
                     agrl_line_6a[6], 18) + l_padding(agrl_line_6a[7], 10) + l_padding(agrl_line_6a[8], 26) + l_padding(agrl_line_6a[9], 18) + l_padding(agrl_line_6a[10], 18) + l_padding(agrl_line_6a[11], 18) + l_padding(agrl_line_6a[12], 18) + l_padding(agrl_line_6a[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6a[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6a[0]+'_{0}'.format(h))
             elif agrl_line_6b[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6b[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6b[1], 13) + l_padding(agrl_line_6b[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6b[4], 17) + l_padding(agrl_line_6b[5], 25) + l_padding(
                     agrl_line_6b[6], 18) + l_padding(agrl_line_6b[7], 10) + l_padding(agrl_line_6b[8], 26) + l_padding(agrl_line_6b[9], 18) + l_padding(agrl_line_6b[10], 18) + l_padding(agrl_line_6b[11], 18) + l_padding(agrl_line_6b[12], 18) + l_padding(agrl_line_6b[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6b[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6b[0]+'_{0}'.format(h))
             elif agrl_line_6c[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6c[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6c[1], 13) + l_padding(agrl_line_6c[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6c[4], 17) + l_padding(agrl_line_6c[5], 25) + l_padding(
                     agrl_line_6c[6], 18) + l_padding(agrl_line_6c[7], 10) + l_padding(agrl_line_6c[8], 26) + l_padding(agrl_line_6c[9], 18) + l_padding(agrl_line_6c[10], 18) + l_padding(agrl_line_6c[11], 18) + l_padding(agrl_line_6c[12], 18) + l_padding(agrl_line_6c[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6c[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6c[0]+'_{0}'.format(h))
             elif agrl_line_6d[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6d[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6d[1], 13) + l_padding(agrl_line_6d[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6d[4], 17) + l_padding(agrl_line_6d[5], 25) + l_padding(
                     agrl_line_6d[6], 18) + l_padding(agrl_line_6d[7], 10) + l_padding(agrl_line_6d[8], 26) + l_padding(agrl_line_6d[9], 18) + l_padding(agrl_line_6d[10], 18) + l_padding(agrl_line_6d[11], 18) + l_padding(agrl_line_6d[12], 18) + l_padding(agrl_line_6d[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6d[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6d[0]+'_{0}'.format(h))
             elif agrl_line_6e[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6e[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6e[1], 13) + l_padding(agrl_line_6e[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6e[4], 17) + l_padding(agrl_line_6e[5], 25) + l_padding(
                     agrl_line_6e[6], 18) + l_padding(agrl_line_6e[7], 10) + l_padding(agrl_line_6e[8], 26) + l_padding(agrl_line_6e[9], 18) + l_padding(agrl_line_6e[10], 18) + l_padding(agrl_line_6e[11], 18) + l_padding(agrl_line_6e[12], 18) + l_padding(agrl_line_6e[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6e[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6e[0]+'_{0}'.format(h))
             elif agrl_line_6f[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6f[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6f[1], 13) + l_padding(agrl_line_6f[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6f[4], 17) + l_padding(agrl_line_6f[5], 25) + l_padding(
                     agrl_line_6f[6], 18) + l_padding(agrl_line_6f[7], 10) + l_padding(agrl_line_6f[8], 26) + l_padding(agrl_line_6f[9], 18) + l_padding(agrl_line_6f[10], 18) + l_padding(agrl_line_6f[11], 18) + l_padding(agrl_line_6f[12], 18) + l_padding(agrl_line_6f[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6f[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6f[0]+'_{0}'.format(h))
             elif agrl_line_6g[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6g[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6g[1], 13) + l_padding(agrl_line_6g[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6g[4], 17) + l_padding(agrl_line_6g[5], 25) + l_padding(
                     agrl_line_6g[6], 18) + l_padding(agrl_line_6g[7], 10) + l_padding(agrl_line_6g[8], 26) + l_padding(agrl_line_6g[9], 18) + l_padding(agrl_line_6g[10], 18) + l_padding(agrl_line_6g[11], 18) + l_padding(agrl_line_6g[12], 18) + l_padding(agrl_line_6g[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6g[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6g[0]+'_{0}'.format(h))
             elif agrl_line_6h[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6h[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6h[1], 13) + l_padding(agrl_line_6h[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6h[4], 17) + l_padding(agrl_line_6h[5], 25) + l_padding(
                     agrl_line_6h[6], 18) + l_padding(agrl_line_6h[7], 10) + l_padding(agrl_line_6h[8], 26) + l_padding(agrl_line_6h[9], 18) + l_padding(agrl_line_6h[10], 18) + l_padding(agrl_line_6h[11], 18) + l_padding(agrl_line_6h[12], 18) + l_padding(agrl_line_6h[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6h[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6h[0]+'_{0}'.format(h))
             elif agrl_line_6i[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6i[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6i[1], 13) + l_padding(agrl_line_6i[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6i[4], 17) + l_padding(agrl_line_6i[5], 25) + l_padding(
                     agrl_line_6i[6], 18) + l_padding(agrl_line_6i[7], 10) + l_padding(agrl_line_6i[8], 26) + l_padding(agrl_line_6i[9], 18) + l_padding(agrl_line_6i[10], 18) + l_padding(agrl_line_6i[11], 18) + l_padding(agrl_line_6i[12], 18) + l_padding(agrl_line_6i[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6i[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6i[0]+'_{0}'.format(h))
             elif agrl_line_6j[0] == 'agrl_lum':
                 lum = l_padding(agrl_line_6j[0]+'_{0}'.format(h), 34) + l_padding(agrl_line_6j[1], 13) + l_padding(agrl_line_6j[2], 19) + l_padding('agrl_{}'.format(h), 16) + l_padding(agrl_line_6j[4], 17) + l_padding(agrl_line_6j[5], 25) + l_padding(
                     agrl_line_6j[6], 18) + l_padding(agrl_line_6j[7], 10) + l_padding(agrl_line_6j[8], 26) + l_padding(agrl_line_6j[9], 18) + l_padding(agrl_line_6j[10], 18) + l_padding(agrl_line_6j[11], 18) + l_padding(agrl_line_6j[12], 18) + l_padding(agrl_line_6j[13], 18) + '\n'
                 l_file.write(lum)
-                list_mgt.append(agrl_line_6j[0]+'_{0}'.format(h))
+                list_mgt_irr.append(agrl_line_6j[0]+'_{0}'.format(h))
 
     g.close()
     mf.close()
@@ -1033,7 +1044,7 @@ if failed:
     for m, why in failed:
         print('    {:<45} {}'.format(m, why))
 print('\t >finished')
-if failed or len(processed) == 0:
+if failed or skipped or len(processed) == 0:
     raise SystemExit(
         '4_prepare_mgt_files.py failed: processed={}, skipped={}, failed={}'.format(
             len(processed), len(skipped), len(failed)

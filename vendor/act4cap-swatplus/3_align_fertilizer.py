@@ -77,9 +77,10 @@ def rasters_by_year(folder):
         if m:
             year = int(m.group(1))
             if year in out:
-                print(f"    WARNING: two files for {year} in {folder.name}, "
-                      f"using {out[year].name}")
-                continue
+                raise RuntimeError(
+                    f"Duplicate fertilizer rasters for year {year} in {folder}: "
+                    f"{out[year].name} and {p.name}"
+                )
             out[year] = p
     return out
 
@@ -132,57 +133,28 @@ def harmonise(model, fert_folder, ref_files):
     lines = []
 
     # ------------------------------------------------------------------
-    # Case A: nothing there -> copy from reference model
+    # Strict integrity check: NEVER copy another model's fertilizer rasters
+    # and NEVER fabricate missing target years by duplicating another year.
     # ------------------------------------------------------------------
     if not files:
-        if not ref_files:
-            msg = "no rasters and no reference rasters -> nothing done"
-            print(f"    {fert_folder}: {msg}")
-            return msg
-        if not DRY_RUN:
-            folder.mkdir(parents=True, exist_ok=True)
-        ref_model = next(iter(ref_files.values())).parent.parent.name
-        lines.append(f"No fertilizer rasters found. All years copied from "
-                     f"the reference model {ref_model}:")
-        n = 0
-        for year in TARGET_YEARS:
-            src_year = year if year in ref_files else \
-                nearest_year(year, ref_files)
-            src = ref_files[src_year]
-            dst = folder / src.name.replace(ref_model, model.name)
-            dst = folder / name_for_year(dst, year)
-            copy(src, dst)
-            n += 1
-            note = "" if src_year == year else f" (reference year {src_year})"
-            lines.append(
-                f"  COPIED FROM REFERENCE  {year}  <- {src.name}{note}")
-        write_report(folder, model.name, fert_folder, lines)
-        msg = f"{n} rasters copied from {REFERENCE_KEY}"
-        print(f"    {fert_folder}: {msg}")
-        return msg
+        raise RuntimeError(
+            f"No {fert_folder} rasters found for {model.name}. "
+            f"Substituting {REFERENCE_KEY} reference rasters is strictly prohibited."
+        )
 
-    # ------------------------------------------------------------------
-    # Case B: fill missing years from the nearest available year
-    # ------------------------------------------------------------------
     original_years = sorted(files)
-    lines.append(f"Years found: {', '.join(map(str, original_years))}")
-    template = files[original_years[0]]
-    created, kept, deleted = [], [], []
+    missing_years = [y for y in TARGET_YEARS if y not in files]
+    if missing_years:
+        raise RuntimeError(
+            f"{model.name}/{fert_folder} is missing required target year(s) {missing_years} "
+            f"(available: {original_years}). Duplicating another year is strictly prohibited."
+        )
 
-    for year in TARGET_YEARS:
-        if year in files:
-            kept.append(year)
-            continue
-        src_year = nearest_year(year, original_years)
-        src = files[src_year]
-        dst = folder / name_for_year(template, year)
-        copy(src, dst)
-        created.append((year, src_year))
-        lines.append(f"  CREATED  {year}  <- copy of {src_year}  "
-                     f"({src.name})")
+    lines.append(f"Years found: {', '.join(map(str, original_years))}")
+    kept, deleted = list(TARGET_YEARS), []
 
     # ------------------------------------------------------------------
-    # Delete years outside TARGET_YEARS (after they served as a source)
+    # Delete years outside TARGET_YEARS
     # ------------------------------------------------------------------
     for year in original_years:
         if year not in TARGET_YEARS:
@@ -191,22 +163,12 @@ def harmonise(model, fert_folder, ref_files):
                 deleted.append(year)
                 lines.append(f"  DELETED  {year}  ({files[year].name})")
             else:
-                lines.append(f"  EXTRA    {year}  kept (DELETE_EXTRA_YEARS "
-                             f"= False)")
+                lines.append(f"  EXTRA    {year}  kept (DELETE_EXTRA_YEARS = False)")
 
-    if kept:
-        lines.append(f"  UNCHANGED {', '.join(map(str, kept))}")
-    if not created and not deleted:
-        lines.append("  No changes needed - all target years present.")
-
+    lines.append(f"  VERIFIED {', '.join(map(str, kept))}")
     write_report(folder, model.name, fert_folder, lines)
 
-    parts = []
-    if created:
-        parts.append("created " + ", ".join(f"{y}<-{s}" for y, s in created))
-    if deleted:
-        parts.append("deleted " + ", ".join(map(str, deleted)))
-    msg = "; ".join(parts) if parts else "no changes"
+    msg = f"verified {len(kept)} target years" + (f"; deleted {', '.join(map(str, deleted))}" if deleted else "")
     print(f"    {fert_folder}: {msg}")
     return msg
 

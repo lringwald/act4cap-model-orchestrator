@@ -64,8 +64,11 @@ if (length(ext_cols)) {
            by = c(to_col, keep_cols), .SDcols = ext_cols]
 }
 if (length(int_cols)) {
-  int <- m[, lapply(.SD, function(x) sum(x * w_mean, na.rm = TRUE)),
-           by = c(to_col, keep_cols), .SDcols = int_cols]
+  int <- m[, lapply(.SD, function(x) {
+    ok <- !is.na(x)
+    w_sum <- sum(w_mean[ok])
+    if (w_sum > 0) sum(x[ok] * w_mean[ok]) / w_sum else NA_real_
+  }), by = c(to_col, keep_cols), .SDcols = int_cols]
   out <- if (is.null(out)) int else merge(out, int, by = c(to_col, keep_cols))
 }
 
@@ -103,15 +106,15 @@ test_LUdata <- function(land_data){
            change_vs_prev  = total - lag(total)) %>%
     ungroup()
   
-  # check 1: change vs first
-  chk1 <- all.equal(max(check_lu$change_vs_first), 0, tolerance = 1e-6)
+  # check 1: change vs first (use abs() so area losses are detected as well as gains)
+  chk1 <- all.equal(max(abs(check_lu$change_vs_first), na.rm = TRUE), 0, tolerance = 1e-6)
   if (!isTRUE(chk1)) {
     warning("check_lu: change_vs_first differs from 0: ", paste(chk1, collapse = "; "),
             call. = FALSE)
   }
   
   # check 2: change vs previous
-  chk2 <- all.equal(max(check_lu$change_vs_prev, na.rm = TRUE), 0, tolerance = 1e-6)
+  chk2 <- all.equal(max(abs(check_lu$change_vs_prev), na.rm = TRUE), 0, tolerance = 1e-6)
   if (!isTRUE(chk2)) {
     warning("check_lu: change_vs_prev differs from 0: ", paste(chk2, collapse = "; "),
             call. = FALSE)

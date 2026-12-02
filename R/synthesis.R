@@ -105,17 +105,26 @@ synthesize_act4cap_results <- function(model,
   if (!dir.exists(synth_dir)) dir.create(synth_dir, recursive = TRUE)
   if (!dir.exists(central_dir)) dir.create(central_dir, recursive = TRUE)
 
-  # 1. SWAT+ water quality summary
-  swat_dt <- if (!is.null(swat_res$summary_csv) && file.exists(swat_res$summary_csv)) {
+  # 1. SWAT+ water quality summary (must exist if SWAT+ ran)
+  swat_dt <- if (!is.null(swat_res)) {
+    if (is.null(swat_res$summary_csv) || !file.exists(swat_res$summary_csv)) {
+      stop(sprintf("SWAT+ pillar completed but summary CSV is missing: %s", as.character(swat_res$summary_csv)), call. = FALSE)
+    }
     fread(swat_res$summary_csv)
   } else data.table()
 
-  # 2. Biodiversity Link summaries (BII, cSAR, MSA)
-  bii_dt <- if (!is.null(bio_res$bii_csv) && file.exists(bio_res$bii_csv)) {
+  # 2. Biodiversity summaries (BII, cSAR; must exist if Biodiversity ran)
+  bii_dt <- if (!is.null(bio_res)) {
+    if (is.null(bio_res$bii_csv) || !file.exists(bio_res$bii_csv)) {
+      stop(sprintf("Biodiversity pillar completed but BII summary CSV is missing: %s", as.character(bio_res$bii_csv)), call. = FALSE)
+    }
     fread(bio_res$bii_csv)
   } else data.table()
 
-  csar_dt <- if (!is.null(bio_res$csar_csv) && file.exists(bio_res$csar_csv)) {
+  csar_dt <- if (!is.null(bio_res)) {
+    if (is.null(bio_res$csar_csv) || !file.exists(bio_res$csar_csv)) {
+      stop(sprintf("Biodiversity pillar completed but cSAR summary CSV is missing: %s", as.character(bio_res$csar_csv)), call. = FALSE)
+    }
     fread(bio_res$csar_csv)
   } else data.table()
 
@@ -294,36 +303,20 @@ synthesize_act4cap_results <- function(model,
     timestamp_utc    = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   )
 
-  # Central registry index maintenance must be non-fatal on permission or locking errors
+  # Central registry index maintenance: never wipe existing history on a transient read error
   tryCatch({
     combined_idx <- index_row
     if (file.exists(index_file)) {
-      existing_idx <- tryCatch(fread(index_file), error = function(e) data.table())
+      existing_idx <- fread(index_file)
       if (nrow(existing_idx) > 0 && "tag" %in% names(existing_idx)) {
         combined_idx <- rbind(existing_idx[tag != fn$tag], index_row, fill = TRUE)
       }
-      unlink(index_file, force = TRUE)
     }
-    # Write atomically via tempfile or direct fwrite
-    tmp_idx <- file.path(central_dir, sprintf(".tmp_runs_index_%s.csv", Sys.getpid()))
-    fwrite(combined_idx, tmp_idx)
-    tryCatch(Sys.chmod(tmp_idx, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-    file.rename(tmp_idx, index_file)
+    safe_fwrite(combined_idx, index_file)
     tryCatch(Sys.chmod(index_file, mode = "0666", use_umask = FALSE), error = function(e) NULL)
     cli_alert_success('Updated central runs index: {basename(index_file)}')
   }, error = function(e) {
-    # If file.rename or fwrite failed due to FUSE permissions, attempt direct fwrite
-    direct_ok <- tryCatch({
-      fwrite(combined_idx, index_file)
-      tryCatch(Sys.chmod(index_file, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-      TRUE
-    }, error = function(err) FALSE)
-
-    if (direct_ok) {
-      cli_alert_success('Updated central runs index: {basename(index_file)}')
-    } else {
-      cli_alert_warning('Central runs index update bypassed ({conditionMessage(e)}); individual run manifest preserved in {basename(manifest_file)}')
-    }
+    cli_alert_warning('Central runs index update bypassed ({conditionMessage(e)}); existing history preserved and run manifest saved in {basename(manifest_file)}')
   })
 
   return(synth_csv)

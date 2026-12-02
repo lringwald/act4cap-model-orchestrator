@@ -70,11 +70,21 @@ current_model_cfg <- list(
   # 4. Resolution Settings
   # =========================================================================
   pixel_res              = if (nzchar(Sys.getenv("RESOLUTION", ""))) {
-                             res_num <- suppressWarnings(as.integer(gsub("[^0-9]", "", Sys.getenv("RESOLUTION"))))
-                             if (!is.na(res_num) && res_num %in% c(1L, 2L, 3L, 4L, 5L, 10L, 20L, 30L, 40L, 50L, 100L, 200L)) res_num else 10L
+                             res_raw <- Sys.getenv("RESOLUTION")
+                             res_num <- suppressWarnings(as.integer(gsub("[^0-9]", "", res_raw)))
+                             if (!is.na(res_num) && res_num %in% c(1L, 2L, 3L, 4L, 5L, 10L, 20L, 30L, 40L, 50L, 100L, 200L)) {
+                               res_num
+                             } else {
+                               stop(sprintf("Unsupported RESOLUTION '%s' in AGMIP config.R.", res_raw), call. = FALSE)
+                             }
                            } else 10L,
   pixel_intersect_col    = NULL,
   macro_model_resolution = "Ns_reg",
+  # 1 km master mapping: the newest vintage by name in data/aux_files/ (project convention, user
+  # decision 2026-12-01), resolved and logged by resolve_grid_mapping_file(). Name a file here only to
+  # select a specific vintage (file name in data/aux_files/ or a path); AGMIP_GRID_MAPPING does the same
+  # from the environment. A named file that is missing stops the run; no other vintage is substituted.
+  grid_mapping_file      = Sys.getenv("AGMIP_GRID_MAPPING", ""),
 
   # =========================================================================
   # 5. Downscaling Engine Integration

@@ -61,8 +61,14 @@ DEFAULT_MODEL_FILES <- list(
 )
 
 resolve_input_root <- function(explicit_dir = NULL) {
+  if (!is.null(explicit_dir) && nzchar(explicit_dir)) {
+    ok <- if (exists("is_accessible_dir")) is_accessible_dir(explicit_dir) else dir.exists(explicit_dir)
+    if (!ok) {
+      stop(sprintf("Explicit --input-dir not accessible: '%s'.", explicit_dir), call. = FALSE)
+    }
+    return(explicit_dir)
+  }
   cands <- c(
-    if (!is.null(explicit_dir) && nzchar(explicit_dir)) explicit_dir else character(0),
     "/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models",
     "T:/ACT4CAP-model-pipeline/00_inputs/macro_models",
     "W:/ACT4CAP-model-pipeline/00_inputs/macro_models",
@@ -97,9 +103,15 @@ find_model_csv <- function(input_root, model_name, explicit_path = NULL) {
       file.path(input_root, "*", target_fname),
       file.path(input_root, "*", "*", target_fname)
     ))
-    hits <- hits[file.exists(hits)]
+    hits <- unique(normalizePath(hits[file.exists(hits)], winslash = "/", mustWork = FALSE))
     if (length(hits) == 0) {
       stop(sprintf("Required %s CSV '%s' not found under %s.", toupper(model_name), target_fname, input_root), call. = FALSE)
+    }
+    if (length(hits) > 1) {
+      stop(sprintf(
+        "Ambiguous %s CSV matches for '%s' under %s: %s. Pass --%s explicitly.",
+        toupper(model_name), target_fname, input_root, paste(hits, collapse = "; "), model_name
+      ), call. = FALSE)
     }
     return(hits[1])
   }
@@ -293,3 +305,4 @@ if (sys.nframe() == 0) {
     out_csv     = get_arg("--out")
   )
 }
+

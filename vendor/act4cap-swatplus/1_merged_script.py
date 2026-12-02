@@ -256,7 +256,10 @@ def extract_fertilizer(raster_path: Path, model_out: Path):
 
         for band_name, (subfolder, prefix) in FERT_TARGETS.items():
             if band_name not in names:
-                continue
+                raise ValueError(
+                    f"Required fertilizer band '{band_name}' not found in {raster_path.name} "
+                    f"(available bands: {names})"
+                )
             found = True
             band_idx = names.index(band_name) + 1
 
@@ -376,6 +379,11 @@ def main():
         raise SystemExit(
             f"1_merged_script.py produced 0 land-use rasters for scenario "
             f"'{config.LANDUSE_SCENARIO}' in {input_root}."
+        )
+    if RUN_FERTILIZER and stats["fert_bands"] == 0:
+        raise SystemExit(
+            f"1_merged_script.py produced 0 fertilizer bands for scenario "
+            f"'{config.LANDUSE_SCENARIO}' in {input_root}. Cross-model fertilizer fallback is prohibited."
         )
 
 
