@@ -59,13 +59,19 @@ calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_crop
   
   # 1. Identify active crop items from LU mapping
   m_lu <- lu_map[tolower(model) == model_lower]
-  crop_map <- m_lu[variable == "area" & lum_class %in% c("Cropland", "Cropland_other") & !agmip_item %in% c("crp|prm", "crp", "crp|ara", "agr", "tot") & (is_aggregate == FALSE | is.na(is_aggregate))]
+  # Energy crops (ecp) are their own class CRP|ARA|ECP (project decision 2026-12-02), built in step 6b
+  crop_map <- m_lu[variable == "area" & lum_class %in% c("Cropland", "Cropland_other") & !agmip_item %in% c("crp|prm", "crp", "crp|ara", "agr", "tot", "ecp") & (is_aggregate == FALSE | is.na(is_aggregate))]
   valid_crops <- unique(tolower(crop_map$agmip_item))
-  
+
   if (length(valid_crops) == 0) {
-    # Fallback to standard crop list
-    valid_crops <- c("wht", "cgr|mai", "cgr|ocg", "osd|srs", "osd|ooc", "ric", "sgc", 
-                     "pfb|cot", "pfb", "vfn|veg", "vfn|fru", "vfn|root", "vfn|puls", "vfn|nut", "ocr", "cgr", "osd", "vfn", "ecp")
+    stop(sprintf("No crop items mapped for %s in agmip_lu_class_mapping.csv (variable 'area'); refusing to guess a crop list.",
+                 toupper(model_lower)), call. = FALSE)
+  }
+  reported_area_items <- unique(tolower(dt[variable == "area" & value > 0]$item))
+  unmapped <- setdiff(reported_area_items, c(tolower(m_lu[variable == "area"]$agmip_item), "ecp", "crp|prm"))
+  if (length(unmapped) > 0) {
+    message(sprintf(">>> [AgMIP] %s reports 'area' items not in the legend (ignored, their area falls into CRP|ARA|OTH if they are crops): %s",
+                    toupper(model_lower), paste(sort(unmapped), collapse = ", ")))
   }
   
   prm_items <- c("vfn|fru", "vfn|nut", "crp|prm", "prm")
@@ -186,8 +192,8 @@ calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_crop
   ), by = .(model, region, country, Ns_reg, scenario, year)]
   
   if (nrow(phys_ara) == 0) {
-    cli_alert_warning("Could not identify physical arable cropland target for {toupper(model_lower)}; falling back to sum of crops.")
-    phys_ara <- tot_harv_ara[, .(model, region, country, Ns_reg, scenario, year, phys_ara_1000ha = tot_harv_1000ha)]
+    stop(sprintf("Could not identify the physical arable cropland of %s; refusing to use the sum of harvested crops instead.",
+                 toupper(model_lower)), call. = FALSE)
   }
   
   if (!"Ns_reg" %in% names(phys_ara)) {
@@ -296,6 +302,51 @@ calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_crop
     stop(sprintf("Arable crop target derivation violated physical land conservation: max discrepancy = %g kha.", max_diff), call. = FALSE)
   } else {
     cli_alert_success("Verified exact physical land conservation across all arable crops + CRP|ARA|OTH (max diff: {format(max_diff, digits=3)} kha).")
+  }
+
+  # 7b. Energy crops CRP|ARA|ECP (physical area = reported area, no cropping intensity).
+  #     GLOBIOM reports them under 'land' outside 'crp'; other models under 'area'
+  #     (CAPRI: inside area:crp|prm, verified on CAPRI_act4cap27_results_20261111.csv).
+  ecp_var <- if (model_lower == "globiom") "land" else "area"
+  ecp_dt <- dt[variable == ecp_var & tolower(item) == "ecp" & value > 0, .(
+    ecp_1000ha = sum(value, na.rm = TRUE)
+  ), by = .(model = tolower(model), region, Ns_reg = toupper(ns_reg), scenario = tolower(scenario), year = as.integer(year))]
+  extra_targets <- list()
+  if (nrow(ecp_dt) > 0) {
+    extra_targets[[length(extra_targets) + 1]] <- ecp_dt[, .(model, region, Ns_reg, lu_class = "CRP|ARA|ECP", scenario, year,
+                                                             area_km2 = ecp_1000ha * area_conv_factor)]
+    cli_alert_info("{toupper(model_lower)}: CRP|ARA|ECP from '{ecp_var}:ecp' ({round(sum(ecp_dt$ecp_1000ha), 1)} kha summed over scenarios and years).")
+  }
+
+  # 7c. Remaining permanent crops CRP|PRM|OTH = area:crp|prm - ecp - explicit permanent crops (FRU, NUT)
+  prm_tot <- dt[variable == "area" & tolower(item) == "crp|prm", .(
+    prm_1000ha = sum(value, na.rm = TRUE)
+  ), by = .(model = tolower(model), region, Ns_reg = toupper(ns_reg), scenario = tolower(scenario), year = as.integer(year))]
+  if (nrow(prm_tot) > 0) {
+    prm_expl <- crop_harv[is_permanent == TRUE & !tolower(crop) %in% c("crp|prm", "prm"),
+                          .(expl_1000ha = sum(harv_area_1000ha)), by = .(model, Ns_reg, scenario, year)]
+    prm_oth <- merge(prm_tot, prm_expl[, .(expl_1000ha = sum(expl_1000ha)), by = .(model, Ns_reg, scenario, year)], by = c("model", "Ns_reg", "scenario", "year"), all.x = TRUE)
+    prm_oth <- merge(prm_oth, ecp_dt[, .(ecp_1000ha = sum(ecp_1000ha)), by = .(model, Ns_reg, scenario, year)], by = c("model", "Ns_reg", "scenario", "year"), all.x = TRUE)
+    prm_oth[is.na(expl_1000ha), expl_1000ha := 0]
+    prm_oth[is.na(ecp_1000ha), ecp_1000ha := 0]
+    prm_oth[, oth_1000ha := prm_1000ha - expl_1000ha - ecp_1000ha]
+    bad <- prm_oth[oth_1000ha < -1e-6 * pmax(prm_1000ha, 1)]
+    if (nrow(bad) > 0) {
+      stop(sprintf("%s: area:crp|prm is smaller than ECP + explicit permanent crops in %d case(s), e.g. %s %s %s (crp|prm=%.3f, ecp=%.3f, explicit=%.3f kha).",
+                   toupper(model_lower), nrow(bad), bad$Ns_reg[1], bad$scenario[1], bad$year[1],
+                   bad$prm_1000ha[1], bad$ecp_1000ha[1], bad$expl_1000ha[1]), call. = FALSE)
+    }
+    prm_oth <- prm_oth[oth_1000ha > 1e-6]
+    if (nrow(prm_oth) > 0) {
+      extra_targets[[length(extra_targets) + 1]] <- prm_oth[, .(model, region, Ns_reg, lu_class = "CRP|PRM|OTH", scenario, year,
+                                                                area_km2 = oth_1000ha * area_conv_factor)]
+    }
+    # The aggregate CRP|PRM row is replaced by its parts (FRU, NUT, OTH, and ECP)
+    crop_targets_country <- crop_targets_country[lu_class != "CRP|PRM"]
+  }
+  if (length(extra_targets) > 0) {
+    extra_dt <- rbindlist(extra_targets, use.names = TRUE)
+    crop_targets_country <- rbindlist(list(crop_targets_country, extra_dt), use.names = TRUE, fill = TRUE)
   }
   
   # 8. Physical yields: Y_phys = Y_harv * CI

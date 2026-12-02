@@ -21,27 +21,42 @@ if (!exists("downscale_resolution")) downscale_resolution <- "10km"
 # 1. Load Input Data
 # ---------------------------------------------------------------
 aux_dir <- if (exists("paths") && !is.null(paths$aux_files) && dir.exists(paths$aux_files)) paths$aux_files else "data/aux_files"
-mapping_thematic <- fread(file.path(aux_dir, "LUM_Code_to_macro_model_mapping.csv"))
+mapping_thematic <- fread(file.path(aux_dir, "LAMASUS_LUM_thematic_mapping.csv"))   # the ONE LUM legend table (2026-11-26)
 
 cli_alert_info("Loading 1km target spatial grid map...")
 
 base_yr <- if (exists("current_model_cfg") && !is.null(current_model_cfg$base_year)) current_model_cfg$base_year else 2000
-start_map_prefix <- if (exists("current_model_cfg") && !is.null(current_model_cfg$start_map_prefix)) current_model_cfg$start_map_prefix else "LUM_fit_with_energy_levels_and_new_FM_"
+if (!exists("current_model_cfg") || is.null(current_model_cfg$start_map_prefix)) {
+  stop("current_model_cfg$start_map_prefix is required (raw 1 km LUM maps).", call. = FALSE)
+}
+start_map_prefix  <- current_model_cfg$start_map_prefix
+start_map_vintage <- current_model_cfg$start_map_vintage   # e.g. "2026-11-26"; NULL for un-versioned legacy maps
 
-avail_files <- list.files("data/02_intermediate", pattern = paste0("^", start_map_prefix, ".*\\.rds$"), full.names = TRUE)
+# Exact names: <prefix><YYYY>_EEA_1kmID[_<vintage>].rds; one file per year, never a mix of vintages
+start_map_pattern <- paste0("^", start_map_prefix, "([0-9]{4})_EEA_1kmID",
+                            if (!is.null(start_map_vintage)) paste0("_", start_map_vintage) else "", "\\.rds$")
+avail_files <- list.files("data/02_intermediate", pattern = start_map_pattern, full.names = TRUE)
 if (length(avail_files) == 0) {
-  stop(sprintf("No start map files found matching prefix '%s' in data/02_intermediate/", start_map_prefix))
+  stop(sprintf("No start map files match '%s' in data/02_intermediate/.", start_map_pattern), call. = FALSE)
+}
+extracted_years <- as.integer(sub(start_map_pattern, "\\1", basename(avail_files)))
+if (anyDuplicated(extracted_years)) {
+  stop(sprintf("Several start map files per year match '%s': %s", start_map_pattern,
+               paste(basename(avail_files), collapse = ", ")), call. = FALSE)
 }
 
-extracted_years <- suppressWarnings(as.integer(gsub(paste0(".*", start_map_prefix, "(\\d{4}).*\\.rds$"), "\\1", avail_files)))
-valid_idx <- !is.na(extracted_years)
-if (!any(valid_idx)) stop("Could not parse years from start map filenames.")
+# Closest map year to this model's base year (project decision 2026-12-02); ties go to the earlier year
+gap <- abs(extracted_years - base_yr)
+closest_idx <- order(gap, extracted_years)[1]
+closest_year <- extracted_years[closest_idx]
+start_map_file <- avail_files[closest_idx]
+max_gap <- if (!is.null(current_model_cfg$start_map_max_year_gap)) current_model_cfg$start_map_max_year_gap else 10
+if (abs(closest_year - base_yr) > max_gap) {
+  stop(sprintf("Closest start map year %d is %d years from base year %d (start_map_max_year_gap = %d).",
+               closest_year, abs(closest_year - base_yr), base_yr, max_gap), call. = FALSE)
+}
 
-closest_idx <- which.min(abs(extracted_years[valid_idx] - base_yr))
-closest_year <- extracted_years[valid_idx][closest_idx]
-start_map_file <- avail_files[valid_idx][closest_idx]
-
-message(sprintf(">>> Target base year: %s. Closest available map year: %s", base_yr, closest_year))
+message(sprintf(">>> Target base year: %s. Closest available map year: %s (gap %d years)", base_yr, closest_year, abs(closest_year - base_yr)))
 message(">>> Using start map: ", basename(start_map_file))
 
 temp_map_1km <- readRDS(start_map_file)
@@ -81,7 +96,7 @@ message(">>> Refining mapping grid and calculating spatial weights...")
 if (!is.data.table(mappings$mapping_grid)) setDT(mappings$mapping_grid)
 
 setnames(mapping_thematic,
-         old = c("AgMIP_abbr_1", "AgMIP_abbr_2"),
+         old = c("AGMIP__level1", "AGMIP"),   # project columns (were AgMIP_abbr_1/2 in a separate copy)
          new = c("lu_class_1", "lu_class_2"), skip_absent = TRUE)
 
 # ---------------------------------------------------------------
@@ -96,10 +111,8 @@ all_pa <- readRDS("data/02_intermediate/all_PA_shares_merged.rds")
 # Get mapping from INSPIRE_Europe_buffer_1kmID to EEA_1kmID
 if (!exists("mappings")) mappings <- list()
 if (!"mapping_grid" %in% names(mappings)) {
-  grid_files <- list.files("data/aux_files", pattern = "^one_kmID_master_mapping.*\\.(rds|parquet)$", full.names = TRUE)
-  grid_file <- get_latest_file_aux(grid_files)
-
-  if (is.null(grid_file)) stop("No master mapping files found in data/aux_files.")
+  if (!exists("resolve_grid_mapping_file", mode = "function")) source("scripts/core/grid_mapping.R")
+  grid_file <- resolve_grid_mapping_file()   # newest mapping vintage by name unless config.R names one
 
   if (grepl("\\.parquet$", grid_file, ignore.case = TRUE)) {
     mappings$mapping_grid <- arrow::read_parquet(grid_file, memory_map = FALSE)
@@ -243,6 +256,25 @@ temp_pre_harm_save <- LUM_map_long[, .(
    by = .(ns, x_ns, y_ns, Ns_reg, lu_class_1, lu_class_2)]
 
 save_intermediate(temp_pre_harm_save, "pre_harm_start_map", downscale_resolution)
-rm(temp_pre_harm_save)
+
+# Start-map BUI / OLD per region: the static targets for models that do not report them
+# (agmip_land_legend.R::add_static_start_map_classes, read in compile_agmip_csv_data.R)
+static_long <- temp_pre_harm_save[!is.na(Ns_reg), .(area_km2 = sum(LUM_area_km2, na.rm = TRUE)),
+                                  by = .(Ns_reg, lu_class_1)]
+start_map_static_classes <- data.table(Ns_reg = sort(unique(static_long$Ns_reg)))
+for (cls in c("BUI", "OLD")) {
+  col <- paste0(tolower(cls), "_base_km2")
+  start_map_static_classes <- merge(start_map_static_classes,
+                                    static_long[lu_class_1 == cls, .(Ns_reg, area_km2)],
+                                    by = "Ns_reg", all.x = TRUE)
+  setnames(start_map_static_classes, "area_km2", col)
+  start_map_static_classes[is.na(get(col)), (col) := 0]   # region present in the start map, class absent there
+}
+start_map_static_classes[, `:=`(start_map_year = closest_year, base_year = base_yr,
+                                start_map_file = basename(start_map_file))]
+save_intermediate(start_map_static_classes, "start_map_static_classes")
+message(sprintf(">>> Start-map static classes: BUI %.1f km2, OLD %.1f km2 (map year %d).",
+                sum(start_map_static_classes$bui_base_km2), sum(start_map_static_classes$old_base_km2), closest_year))
+rm(temp_pre_harm_save, static_long)
 
 

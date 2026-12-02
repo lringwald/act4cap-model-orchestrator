@@ -46,7 +46,10 @@ current_model_cfg <- list(
                       else if ((exists("OVERRIDE_AGMIP_MODEL") && tolower(OVERRIDE_AGMIP_MODEL) == "magnet") ||
                                (nzchar(Sys.getenv("AGMIP_MODEL")) && tolower(Sys.getenv("AGMIP_MODEL")) == "magnet")) 2017
                       else 2000,
-  start_map_prefix  = "LUM_fit_with_energy_levels_and_new_FM_",
+  # Raw 1 km LUM start map: iBIOM LUM 100 m -> 1 km shares (data/SOURCES.md), map year closest to base_year
+  start_map_prefix  = "ibiom_LUM_europe_1km_",
+  start_map_vintage = "2026-11-26",
+  start_map_max_year_gap = 10,
   base_scen         = if (nzchar(Sys.getenv("SCENARIO", ""))) tolower(Sys.getenv("SCENARIO")) else "base",
   skipped_zone_handling = "other",  # slivers at the grid edge / inexact border mapping become exogenous _other land
   # Intermediates (get_intermediate_path): the run's own file first; reuse of an earlier
@@ -102,8 +105,9 @@ current_model_cfg <- list(
   # =========================================================================
   # 6. Execution Scripts (The Pipeline Entry Points)
   # =========================================================================
-  step1_scripts     = c("compile_agmip_csv_data.R"),
-  step2_scripts     = c("compile_agmip_start_map.R"),
+  # The start map runs first: the targets take unreported BUI/OLD from it (agmip_land_legend.R)
+  step1_scripts     = c("compile_agmip_start_map.R", "compile_agmip_csv_data.R"),
+  step2_scripts     = NULL,
   harmonize_scripts = c("process_agmip_start_map_harmonization.R"),
   step3_scripts     = c("compute_agmip_transitions.R"),
   prior_scripts     = NULL,  # Skipped: downscaling without priors

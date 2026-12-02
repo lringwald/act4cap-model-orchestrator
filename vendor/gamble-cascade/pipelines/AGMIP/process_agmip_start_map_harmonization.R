@@ -18,13 +18,8 @@ if (exists("read_intermediate")) {
   message(">>> Loading AgMIP base-year targets...")
   targets <- read_intermediate("LUC_targets_country")
 } else {
-  message(">>> Loading pre-harmonized AgMIP start map...")
-  sm_file <- list.files(paths$temp, pattern = paste0("^pre_harm_start_map_", ds_res, "_.*\\.(rds|qs)$"), full.names = TRUE)[1]
-  start_map <- if (grepl("\\.qs$", sm_file)) qs2::qs_read(sm_file) else readRDS(sm_file)
-  
-  message(">>> Loading AgMIP targets...")
-  tg_file <- list.files(paths$temp, pattern = "^LUC_targets_country_.*\\.(rds|qs)$", full.names = TRUE)[1]
-  targets <- if (grepl("\\.qs$", tg_file)) qs2::qs_read(tg_file) else readRDS(tg_file)
+  # No globbing of the shared temp folder (it would pick another run's file): run-scoped reads only
+  stop("process_agmip_start_map_harmonization.R requires read_intermediate() from the pipeline orchestrator.", call. = FALSE)
 }
 
 base_yr <- if (exists("current_model_cfg") && !is.null(current_model_cfg$base_year)) current_model_cfg$base_year else 2000

@@ -204,10 +204,9 @@ if ("clumondo" %in% unique(dt$model)) {
   }
 }
 
-# Merge GLOBIOM energy crops (ecp) into cropland (crp)
-if ("globiom" %in% dt$model) {
-  dt[model == "globiom" & variable == "land" & item == "ecp", item := "crp"]
-}
+# Energy crops (ecp) are tracked as their own class CRP|ARA|ECP (project decision 2026-12-02).
+# GLOBIOM reports land:ecp outside land:crp (TOT = AGR + FOR + NLD + ONV + ECP, verified on
+# 20261130_GLOBIOM_generic_output_383.csv); calculate_agmip_cropping_intensity() builds the ECP target.
 
 # Standardize MAGNET pasture (lsp -> grs) under 'land' to align with common taxonomy
 if ("magnet" %in% dt$model) {
@@ -219,8 +218,30 @@ if ("image" %in% dt$model) {
   dt[model == "image" & variable == "land" & item == "ecp", item := "crp|ara"]
 }
 
-# Floor ONV at 0 in case of raw reporting boundary deviations
-dt[variable == "land" & item == "onv" & value < 0, value := 0]
+# Floor ONV at 0 in case of raw reporting boundary deviations (counted and logged)
+neg_onv <- dt[variable == "land" & item == "onv" & value < 0]
+if (nrow(neg_onv) > 0) {
+  warning(sprintf(">>> [AgMIP] Set %d negative ONV value(s) to 0 (total %.3f km2): %s",
+                  nrow(neg_onv), -sum(neg_onv$value) * area_conv_factor,
+                  paste(unique(paste(neg_onv$model, neg_onv$Ns_reg, neg_onv$scenario, neg_onv$year)), collapse = "; ")))
+  dt[variable == "land" & item == "onv" & value < 0, value := 0]
+}
+
+# Land legend rules (BUI/OLD/ONV/NLD): see agmip_land_legend.R
+legend_cands <- c("pipelines/AGMIP/agmip_land_legend.R", "agmip_land_legend.R")
+legend_script <- legend_cands[file.exists(legend_cands)][1]
+if (is.na(legend_script)) stop("agmip_land_legend.R not found.", call. = FALSE)
+source(legend_script)
+
+# NLD is an aggregate (NLD == BUI + OLD); assert the identity where all three are reported, then drop it
+nld_res <- drop_nld_aggregate(dt[variable == "land", .(model, region, Ns_reg, scenario, year = as.integer(year),
+                                                       item, area_km2 = value * area_conv_factor)])
+if (nrow(nld_res$dropped) > 0) {
+  for (i in seq_len(nrow(nld_res$dropped))) {
+    message(sprintf(">>> [AgMIP] %s: NLD is not a target; %.1f km2 (summed over scenarios and years, %d regions) left to the BUI/OLD/ONV rules.",
+                    toupper(nld_res$dropped$model[i]), nld_res$dropped$nld_dropped_km2[i], nld_res$dropped$n_regions[i]))
+  }
+}
 
 dt_land <- dt[variable == "land"]
 
@@ -235,74 +256,30 @@ dt_land <- dt_land[is_aggregate == FALSE | is.na(is_aggregate)]
 dt_land[, area_km2 := value * area_conv_factor]
 
 # ---------------------------------------------------------------
-# 4.2 Disaggregate NLD (Non-arable Land) into BUI and OLD Targets
+# 4.2 BUI / OLD: from the model if reported, otherwise held at start-map area
 # ---------------------------------------------------------------
-nld_base_path <- "data/aux_files/agmip_start_map_nld_baseline.csv"
-if (file.exists(nld_base_path)) {
-  nb <- fread(nld_base_path)
-} else {
-  nb <- data.table(Ns_reg = character(0), bui_base_km2 = numeric(0), old_base_km2 = numeric(0),
-                   share_bui = numeric(0), share_old = numeric(0))
-}
+dt_land <- dt_land[!item %in% c("nld", "ecp")]
+dt_land[, year := as.integer(year)]
 
-# If model reports NLD (e.g. GLOBIOM, IMAGE) but lacks explicit BUI and OLD, partition NLD into BUI and OLD
-raw_nld <- dt[variable == "land" & item == "nld", .(
-  nld_area_km2 = sum(value * area_conv_factor, na.rm = TRUE)
-), by = .(model, region, Ns_reg, scenario, year = as.integer(year))]
-
-if (nrow(raw_nld) > 0) {
-  if (!file.exists(nld_base_path) || nrow(nb) == 0) {
-    stop(sprintf(
-      "Required NLD baseline share table '%s' not found; invented 80/20 BUI/OLD split is prohibited.",
-      nld_base_path
-    ), call. = FALSE)
-  }
-  nld_part <- merge(raw_nld, nb[, .(Ns_reg, share_bui, share_old)], by = "Ns_reg", all.x = TRUE)
-  missing_nld_regs <- unique(nld_part[is.na(share_bui) | is.na(share_old)]$Ns_reg)
-  if (length(missing_nld_regs) > 0) {
-    stop(sprintf(
-      "Missing NLD baseline BUI/OLD shares in '%s' for region(s): %s. Invented 80/20 split is prohibited.",
-      nld_base_path, paste(missing_nld_regs, collapse = ", ")
-    ), call. = FALSE)
-  }
-  nld_part[, bui_area_km2 := nld_area_km2 * share_bui]
-  nld_part[, old_area_km2 := nld_area_km2 * share_old]
-  
-  bui_recs <- nld_part[bui_area_km2 > 0, .(
-    model_lower = tolower(model), item = "bui", model, scenario, region, variable = "land",
-    unit = "1000 ha", year, value = bui_area_km2 / area_conv_factor, country = Ns_reg, Ns_reg,
-    lum_class = "Urban", is_aggregate = FALSE, area_km2 = bui_area_km2
-  )]
-  old_recs <- nld_part[old_area_km2 > 0, .(
-    model_lower = tolower(model), item = "old", model, scenario, region, variable = "land",
-    unit = "1000 ha", year, value = old_area_km2 / area_conv_factor, country = Ns_reg, Ns_reg,
-    lum_class = "Natural_other", is_aggregate = FALSE, area_km2 = old_area_km2
-  )]
-  
-  # Remove nld from dt_land and append synthesized bui and old
-  dt_land <- dt_land[item != "nld"]
-  dt_land <- rbindlist(list(dt_land, bui_recs, old_recs), use.names = TRUE, fill = TRUE)
-  message(">>> [AgMIP] Disaggregated NLD into BUI and OLD targets across ", uniqueN(nld_part$Ns_reg), " EU countries.")
-} else if (!any(dt_land$item %in% c("bui", "old")) && nrow(nb) > 0) {
-  # If model reports neither NLD nor BUI/OLD (e.g. MAGNET), inject static start-map baseline BUI and OLD
-  grid_scen_year <- unique(dt_land[, .(model, region, Ns_reg, scenario, year)])
-  mag_bui_old <- merge(grid_scen_year, nb[, .(Ns_reg, bui_base_km2, old_base_km2)], by = "Ns_reg", all.x = TRUE)
-  mag_bui_old[is.na(bui_base_km2), bui_base_km2 := 0]
-  mag_bui_old[is.na(old_base_km2), old_base_km2 := 0]
-  
-  bui_recs <- mag_bui_old[bui_base_km2 > 0, .(
-    model_lower = tolower(model), item = "bui", model, scenario, region, variable = "land",
-    unit = "1000 ha", year, value = bui_base_km2 / area_conv_factor, country = Ns_reg, Ns_reg,
-    lum_class = "Urban", is_aggregate = FALSE, area_km2 = bui_base_km2
-  )]
-  old_recs <- mag_bui_old[old_base_km2 > 0, .(
-    model_lower = tolower(model), item = "old", model, scenario, region, variable = "land",
-    unit = "1000 ha", year, value = old_base_km2 / area_conv_factor, country = Ns_reg, Ns_reg,
-    lum_class = "Natural_other", is_aggregate = FALSE, area_km2 = old_base_km2
-  )]
-  dt_land <- rbindlist(list(dt_land, bui_recs, old_recs), use.names = TRUE, fill = TRUE)
-  message(">>> [AgMIP] Added static baseline BUI and OLD targets across ", uniqueN(mag_bui_old$Ns_reg), " EU countries.")
+# Start-map BUI/OLD per region, written by compile_agmip_start_map.R in this run (raw 1 km LUM map
+# closest to this model's base year). The start map therefore runs before this script (config.R step1_scripts).
+nb <- read_intermediate("start_map_static_classes")
+setDT(nb)
+# Align region keys with the targets (same rule as the harmonization step: case-insensitive)
+reg_case <- unique(dt_land[, .(Ns_reg_tgt = Ns_reg, key = toupper(Ns_reg))])
+nb[, key := toupper(Ns_reg)]
+nb <- merge(nb, reg_case, by = "key", all.x = TRUE)
+nb[!is.na(Ns_reg_tgt), Ns_reg := Ns_reg_tgt]
+nb[, c("key", "Ns_reg_tgt") := NULL]
+message(sprintf(">>> [AgMIP] Start-map BUI/OLD from map year %s (%s).", nb$start_map_year[1], nb$start_map_file[1]))
+static_res <- add_static_start_map_classes(dt_land, nb, classes = c("bui", "old"))
+dt_land <- static_res$dt_land
+for (i in seq_len(nrow(static_res$sources))) {
+  s_i <- static_res$sources[i]
+  message(sprintf(">>> [AgMIP] %s %s: source = %s (%.1f km2 in first year).",
+                  toupper(s_i$model), toupper(s_i$item), s_i$source, s_i$area_km2_first_year))
 }
+if (exists("save_intermediate")) save_intermediate(static_res$sources, "land_class_sources")
 
 # ---------------------------------------------------------------
 # 4.3 Disaggregate Arable Cropland into Individual Crop Targets

@@ -23,7 +23,11 @@ get_abdlnd <- function(data,
   }
   if(LUmapping == "AGMIP"){
     lc_class <- agmip_lc_class
-    natcat <- c("OLD")
+    # ONV (other natural vegetation) is where transitions and abandonment happen in the AgMIP
+    # downscaling; OLD (bare rock, sand, ice) is static start-map land and stays a class of its own.
+    natcat <- c("ONV")
+  } else {
+    stop(sprintf("get_abdlnd(): unsupported LUmapping '%s' (only 'AGMIP').", LUmapping), call. = FALSE)
   }
   
   first_year <- data %>% filter(value > 0 ) %>%
@@ -62,8 +66,8 @@ get_abdlnd <- function(data,
     group_by(ns) %>% reframe(times=times,value=cumsum(value)) %>% ungroup()
   
   # Abandoned cropland
-  abn_crplnd <- results %>% filter(str_detect(lu.from, "^CRP"), 
-                                   lu.to == natcat) %>%
+  abn_crplnd <- results %>% filter(str_detect(lu.from, "^CRP"),
+                                   lu.to %in% natcat) %>%
     mutate(lu.from ="CRP") %>% group_by(REGION,ns,lu.from, lu.to, times) %>% 
     summarise(value = sum(value, na.rm=TRUE)) %>% ungroup() %>% 
     tidyr::complete(REGION = unique(results$REGION),
@@ -81,7 +85,7 @@ get_abdlnd <- function(data,
     group_by(REGION,ns,lu.from) %>% reframe(times=times,value=cumsum(value)) %>%
     mutate(lu.to="AbnGrsLnd") %>% relocate(times, .before=ns)
   
-  # Abandoned managed forests (exclude FOR|PRIM -> OLD so primary forest loss is not misclassified as managed forest abandonment)
+  # Abandoned managed forests (exclude FOR|PRIM -> natcat so primary forest loss is not misclassified as managed forest abandonment)
   abn_mngfor <- results %>% filter(str_detect(lu.from, "^FOR"), lu.from != "FOR|PRIM", lu.to %in% natcat)  %>%
     mutate(lu.from ="FOR") %>% group_by(REGION,ns,lu.from, lu.to, times) %>% 
     summarise(value = sum(value, na.rm=TRUE)) %>% ungroup() %>% 
@@ -166,7 +170,9 @@ get_abdlnd <- function(data,
     gather(LC,value,-c(REGION,times,ns)) %>%
     mutate(times=first_year-10)
   
-  results_final <- results %>% filter(! lu.to %in% c("OLD","FOR|PRIM")) %>%
+  # natcat and FOR|PRIM are replaced by natlnd_cons (ONV net of abandonment) and forest_new below;
+  # OLD is kept as reported (static land, its own class)
+  results_final <- results %>% filter(! lu.to %in% c(natcat, "FOR|PRIM")) %>%
     group_by(REGION,times,ns,lu.to) %>% summarise(value=sum(value)) %>% ungroup() %>%
     rbind(natlnd_cons, forest_new) %>%
     rename("LC"="lu.to") %>% 
