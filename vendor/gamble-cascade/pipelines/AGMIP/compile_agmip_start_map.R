@@ -21,7 +21,8 @@ if (!exists("downscale_resolution")) downscale_resolution <- "10km"
 # 1. Load Input Data
 # ---------------------------------------------------------------
 aux_dir <- if (exists("paths") && !is.null(paths$aux_files) && dir.exists(paths$aux_files)) paths$aux_files else "data/aux_files"
-mapping_thematic <- fread(file.path(aux_dir, "LAMASUS_LUM_thematic_mapping.csv"))   # the ONE LUM legend table (2026-11-26)
+if (!exists("legend_table_path", mode = "function")) source("scripts/core/legend_table.R")
+mapping_thematic <- fread(legend_table_path(aux_dir))   # the ONE LUM legend table (2026-11-26)
 
 cli_alert_info("Loading 1km target spatial grid map...")
 
@@ -62,7 +63,8 @@ message(">>> Using start map: ", basename(start_map_file))
 temp_map_1km <- readRDS(start_map_file)
 
 if (exists("register_source_file")) {
-  register_source_file("Mapping", "Thematic Mapping", "data/aux_files/LAMASUS_LUM_thematic_mapping.csv")
+  if (!exists("legend_table_path", mode = "function")) source("scripts/core/legend_table.R")
+  register_source_file("Mapping", "Thematic Mapping", legend_table_path())
   register_source_file("Input Map", "Base Start Map (1km)", start_map_file)
 }
 setDT(temp_map_1km)

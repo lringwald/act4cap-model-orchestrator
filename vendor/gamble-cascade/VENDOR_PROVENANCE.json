@@ -3,7 +3,7 @@
   "synced_at": "2026-11-11T13:24:06Z",
   "gamble_core_commit": "1bccdd957c357d7af84f321f810274708854c8bf",
   "gamble_cascade_commit": "684895769bd821cf07c707593efa39d2e43194a5",
-  "agmip_pipeline_commit": "da71b89a1977c24b4ee649ebff52285d4653af21",
-  "agmip_pipeline_paths": ["pipelines/AGMIP/", "scripts/core/grid_mapping.R"],
-  "agmip_synced_at": "2026-12-02T13:33:36Z"
+  "agmip_pipeline_commit": "49449b5b661686e8d6035715701444183e013f70",
+  "agmip_pipeline_paths": ["pipelines/AGMIP/", "scripts/core/grid_mapping.R", "scripts/core/legend_table.R"],
+  "agmip_synced_at": "2026-12-03"
 }
