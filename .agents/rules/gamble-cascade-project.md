@@ -108,6 +108,8 @@ The pipeline spans three repositories with strict boundaries:
 | Run-scoped intermediate inputs (data-pipelines Principle 13) | `intermediate_file_name()` (shared naming with `save_intermediate()`), `resolve_run_scenario_inputs()` (one file per scenario of the run), `assert_unique_keys()` in `scripts/core/aux_codes.R` |
 | Intermediate resolution and reuse (data-pipelines Principles 2, 8) | `get_intermediate_path()`: current run first, logged reuse of earlier runs (`intermediate_reuse`), record in `<output_prefix>_intermediate_resolutions.csv`; `current_run_intermediate_exists()` for skip checks |
 | Report objects (reporting Principle 1) | `pipelines/BMLEH_Los1_CAPRI/report_objects.R`: `resolve_report_run_dir()`, `agg_value()`, `compute_income_decomposition()`, `area_loss_summary()`, `fmt_de()`, `padded_limits()`; report-text audit `verify_report_numbers.R` → `report_number_audit.csv` |
+| Geospatial file I/O (spatial Principle 9) | `scripts/core/geo_io.R`: `geo_spec()` / `geo_spec_reference_grid(res_m)` (EPSG:3035, edges on multiples of the cell size), `read_geo()`, `write_geo()`, `check_geo()`, `geo_assign_crs()`, `geo_verify_written()`, `geo_template_from_xyz()`, `geo_cached_template()`, `geo_convert_cog()`; manifest keys `geo_files_read`, `geo_files_written`, `geo_crs_assigned`. Value types for overview resampling: `area`, `share`, `count`, `continuous`, `category` |
+| COG overviews (spatial Principle 8, item 1) | `write_geo(..., value_type =)` builds and verifies internal overviews; existing files: `Rscript scripts/tools/cogify_tiffs.R <dir> --value-type=... [--categorical=<regex>]` (lossless, verified, sidecar updated) |
 | Unmet-demand handling | `downscale_control(rebalance_targets = TRUE)` → `solve_biascorr_lu()` caps restricted targets and scales a from-class's targets down proportionally; flags (`initial_area_insufficient`, `restriction_blocking`, `rebalancing_applied`, `final_deviation`) go to `files$diag_output` (`outputs/downscaled_results_diag.csv`) |
 
 ---
@@ -163,6 +165,14 @@ Alignment items found in the current code. Each entry is **open**, **fixed** (me
 - **Area checks** (*accepted as two-tier; stop tier fixed: lringwald/gamble-cascade#2*):
   - The existing `message()` / `warning()` checks stay, because some rounding noise is expected (zone aggregates use `round(..., 2)`); their absolute use of `tol_rel` is kept.
   - `stop_on_excessive_area_gap()` adds a stop when the relative gap exceeds `area_gap_stop_rel` (default 1%). It runs at the start-map compilation checks (LAMASUS, AgMIP) and the LAMASUS harmonization checks.
+- **Geospatial I/O contract only partly applied** (*partly fixed on the `gamble-cascade` branch `claude/geo-io`*; spatial Principle 9).
+  - *Done:* `scripts/core/geo_io.R` implements the contract. `results_to_raster()` reads its template through it and verifies every written COG against the raster in memory. The silent `crs(out_raster) <- "EPSG:3035"` for CRS-less outputs is removed.
+    - The rasterization template (`ensure_template_custom()` in `scripts/core/core_orchestrator.R`) is built with `rast(type = "xyz")`, which carries no CRS. It now gets EPSG:3035 through `geo_assign_crs()`, with the master mapping as the documented source (its x/y columns are cell centres, from `xyFromCell` in `lamasus_gridwork`).
+    - The template is cached as INT4S through `write_geo()`. Stale caches are rebuilt.
+    - All final output rasters (BMLEH indicators; LAMASUS production, LSU, emissions, hierarchical and categorized products; AgMIP inputs; the orchestrator's indicator stacks) are written through `write_geo()` as COGs with overviews and a declared value type. Before, most were plain GeoTIFFs without overviews.
+    - The LAMASUS and AgMIP xyz templates use `geo_template_from_xyz()` / `geo_cached_template()`. The LAMASUS templates had no CRS.
+  - *Open:* the input-preparation scripts (`scripts/core/aggregate_*`, `process_chelsa_layers.R`, `process_spei.R`, `merge_all_variables.R`, the SSP downloads) still read and write directly, and many direct `rast()` reads remain. Specs are declared in code, not yet in `config.R`.
+  - *Fix:* route the remaining calls through `read_geo()` / `write_geo()`, pipeline by pipeline, and move the specs to `config.R`.
 - **Duplicate allocator** (*open*): `scripts/core/gravity_allocator.R` (sourced through the `scripts/gravity_allocator.R` shim from `scripts/core/aux_codes.R` and the LAMASUS harmonization script) redefines `cascade-core`'s `allocate_transitions_spatial`.
   - The computation is identical; the override is a performance rewrite (pre-cast wide lookup tables instead of keyed joins in the inner loop).
   - *Fix:* move it into `cascade-core`, delete the override (§1), and confirm identical output on one zone.

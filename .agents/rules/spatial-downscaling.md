@@ -19,11 +19,13 @@ paths:
   - "workflow/Snakefile"
   - "**/*.smk"
   - "workflow/{rules,scripts}/**/*.{R,py}"
+  # Geospatial files (reading or writing them triggers the I/O contract, Principle 9)
+  - "**/*.{tif,tiff,vrt,nc,gpkg,shp,prj,geojson,fgb,zarr}"
   # Vendored / submodule copies of engine packages
   - "external/**/*.{R,cpp,cc,c,h,hpp,stan,smk}"
 # Antigravity Model Decision Trigger:
 trigger: model_decision
-description: "Spatial data processing, high-resolution downscaling, and Bayesian land-use/livestock spatial priors: multi-root data staging, nested-cut MNL trees, const-sum compositional closures, zero-sum reference coding, resampling/aggregation semantics, class crosswalks, start-map harmonization to the model base year, feasibility checks, multi-period land-use change dynamics (chaining, gross transitions, allowed transitions, dynamic covariates, unmet demand), validation and uncertainty of spatial products (reference-data accuracy assessment, multi-resolution agreement, benchmarks, allocation disagreement, hindcasts, ensembles or declared point estimates), outputs and spatial engineering (Cloud-Optimized GeoTIFF, data types and NoData, grid alignment, class tables, raster-table consistency, JSON sidecars, library versions, visual QA, R tooling), and IPF/NLOPTR optimization."
+description: "Spatial data processing, high-resolution downscaling, and Bayesian land-use/livestock spatial priors: multi-root data staging, nested-cut MNL trees, const-sum compositional closures, zero-sum reference coding, resampling/aggregation semantics, class crosswalks, start-map harmonization to the model base year, feasibility checks, multi-period land-use change dynamics (chaining, gross transitions, allowed transitions, dynamic covariates, unmet demand), validation and uncertainty of spatial products (reference-data accuracy assessment, multi-resolution agreement, benchmarks, allocation disagreement, hindcasts, ensembles or declared point estimates), outputs and spatial engineering (Cloud-Optimized GeoTIFF, data types and NoData, grid alignment, class tables, raster-table consistency, JSON sidecars, library versions, visual QA, R tooling), and IPF/NLOPTR optimization., and a geospatial file I/O contract (every raster or vector file checked on read for CRS, axis order, extent, grid, NoData, values and geometry validity; written with an embedded CRS, exact extent and grid, NoData, band and unit metadata and format conventions such as CF or GeoParquet; verified by reading it back)"
 ---
 
 # Spatial Data Processing & Downscaling Rulebook
@@ -334,7 +336,7 @@ How well a fitted model predicts (spatial-block cross-validation, predictive che
 
 ## Principle 8: Outputs & Spatial Engineering
 
-Outputs are what others use, often without access to the code. Every file must be readable, correctly placed, and interpretable on its own.
+Outputs are what others use, often without access to the code. Every file must be readable, correctly placed, and interpretable on its own. The checks that every spatial file must pass when it is written, and read back, are in Principle 9.
 
 1. **Raster Format: Cloud-Optimized GeoTIFF (COG):**
    - Write rasters as COG: internal tiling, compression, and overviews, so they can be read partially and over the network. In R:
@@ -343,8 +345,13 @@ Outputs are what others use, often without access to the code. Every file must b
                         gdal = c("COMPRESS=DEFLATE", "PREDICTOR=YES", "BLOCKSIZE=512",
                                  "OVERVIEW_RESAMPLING=AVERAGE"))
      ```
-   - **Overview resampling follows the variable type** (Principle 2, item 2): `AVERAGE` for shares and continuous fields, `NEAREST` or `MODE` for categorical class maps. Overviews are for display only. Analytical aggregation (e.g. summing areas to coarser cells or regions) is always computed from the full-resolution data, never read from overviews.
-   - **Validate the layout** after writing: `gdalinfo` reports `LAYOUT=COG`, or use GDAL's COG validation script.
+   - **Every raster product has internal overviews.** A plain GeoTIFF without overviews makes every display at small scale read the full-resolution data; a viewer zooming out over Europe at 1 km reads millions of cells per screen. Only scratch files inside a run (temporary batches, intermediate stacks that are deleted afterwards) may be written without them.
+     - Overviews go down to one block: halving levels until the larger side is at most the block size (GDAL's COG default with `OVERVIEWS=AUTO`). Rasters that fit in one block need none.
+     - Overviews are internal. External `.ovr` files are lost when the file is copied, uploaded, or served on its own.
+     - Converting existing products is a verified, lossless step: rewrite as COG with overviews, check that values, CRS, grid, data type, NoData, and band names are unchanged, and update the sidecar checksum (e.g. a project tool such as `cogify_tiffs.R`).
+   - **Overview resampling follows the variable type** (Principle 2, item 2), and is **set explicitly** on every write: `AVERAGE` for shares, areas, counts, and continuous fields, `NEAREST` or `MODE` for categorical class maps. Never rely on the driver default: it depends on the GDAL version and image type and does not know the variable type (in GDAL 3.8 it is neither `AVERAGE` nor `NEAREST` for single-band float rasters, and blends class codes into values that are not classes). The value type of every raster product is declared, so the resampling is never guessed. Overviews are for display only. Analytical aggregation (e.g. summing areas to coarser cells or regions) is always computed from the full-resolution data, never read from overviews.
+   - **Many-band stacks:** with pixel interleaving, displaying one band of a stack with hundreds of bands reads all of them. Prefer one file per band group (scenario, period, or indicator family), or band interleaving where the GDAL version supports it for COG (`INTERLEAVE=BAND`, GDAL 3.11 and later; earlier versions ignore the option with only a warning).
+   - **Validate after writing:** `gdalinfo` reports `LAYOUT=COG` and an `Overviews:` line for every band, down to one block (or use GDAL's COG validation script). A file that fails is not released (Principle 9, item 5).
    - **One layer per band, named:** band names state the class or variable (`names(r) <- classes`), with scenario and period in the file name and the sidecar.
 2. **Data Types, Precision, and NoData:**
    - **Choose the data type deliberately:** `FLT4S` (float32) for shares and areas per pixel, and unsigned integers (`INT1U`, `INT2U`) for categorical class maps with a class table.
@@ -393,6 +400,59 @@ Outputs are what others use, often without access to the code. Every file must b
 
 ---
 
+## Principle 9: Geospatial File I/O Contract: Checked on Read, Complete on Write
+
+Geospatial files carry their meaning in metadata: a raster without its CRS is a grid of numbers, a GeoTIFF whose origin is shifted by half a pixel still opens, and a GeoPackage read without a layer name silently returns its first layer. None of these fail; they produce maps that are slightly in the wrong place. Every spatial file is therefore **checked when it is read and complete when it is written**, whatever its format: GeoTIFF / COG, VRT, NetCDF / Zarr, GeoPackage, Shapefile, GeoJSON, FlatGeobuf, GeoParquet, and tables that carry coordinates or pixel identifiers.
+
+1. **One reader, one writer, one declared spec.**
+   - All pipeline code reads and writes spatial files through one pair of project helpers (e.g. `read_geo()` / `write_geo()`; the project rulebook names them). Scripts do not call `terra::rast()`, `sf::st_read()`, `terra::writeRaster()` or `sf::st_write()` directly for pipeline inputs and outputs.
+   - Every input and output has a **declared spatial spec** in the configuration: format and layer or variable name; CRS (EPSG code, or WKT for custom CRSs); for rasters the resolution, origin and extent (or the reference grid it must match), dimensions where fixed, data type, NoData value, band names and units; for vectors the geometry type, the identifier field and the expected fields; for tables, the coordinate or pixel-ID columns and their CRS.
+   - The spec is the contract of the stage boundary (pipeline rulebook, Principle 1). A violation stops the stage with the file name, the check, the expected and the found value.
+2. **Checks on read (every file, every run).**
+   - **CRS present and equal to the declared CRS.** An empty, unknown, or engineering ("local") CRS stops the read. Compare CRSs as objects (`sf::st_crs(x) == sf::st_crs(spec)`, `terra::same.crs()`), not as strings: the same CRS has many WKT spellings, and two different CRSs can share a name.
+   - **Never guess a missing CRS.** Assigning a CRS to a file that has none is allowed only from a documented source (provider documentation, a sidecar, the source card), as a logged step recorded in lineage. Assigning a CRS is not reprojecting: `st_set_crs()` / `crs(x) <-` relabel coordinates, `st_transform()` / `project()` move them; using one for the other is an error.
+   - **Axis order and coordinate plausibility.** Coordinates lie within the CRS's area of use, and the bounding box lies where the data should be (e.g. inside the study region's envelope in EPSG:3035). This catches swapped latitude/longitude (EPSG:4326 is formally lat/lon; most software uses lon/lat), degrees stored in a projected CRS, metres mislabelled as degrees, and longitudes in $[0, 360)$ where $[-180, 180)$ is expected.
+   - **Extent.** Not degenerate, inside the declared area of interest, and covering the study region to at least a declared share; a file that covers only part of the region is reported with the uncovered area.
+   - **Raster grid.**
+     - Resolution, origin, and dimensions as declared. A raster meant to be on the reference grid passes `terra::compareGeom()` against the template; "almost aligned" (origin off by a fraction of a cell) is a failure, not a match.
+     - No rotation or shear (the geotransform's rotation terms are zero).
+     - *Pixel-is-area* vs. *pixel-is-point* (GeoTIFF `AREA_OR_POINT`, NetCDF cell bounds) is known. Misreading it shifts the grid by half a cell.
+     - NetCDF / Zarr: dimension names and order, latitude direction (north-up vs. south-up), time units and calendar decoded, and `scale_factor` / `add_offset` applied.
+   - **NoData and values.**
+     - NoData is declared, and equal to the spec.
+     - A raster without a NoData flag whose minimum or maximum is a common sentinel (`-9999`, `-3.4e38`, `255`, `65535`, `0` for an extensive layer) is flagged: the sentinel would otherwise be read as data.
+     - Data type, band count, and band names as declared; values within the domain of the variable type (shares in $[0, 1]$, areas between 0 and $\text{Cap}_i$, class codes in the class table; Principle 2, items 2–3).
+   - **Vectors.**
+     - Geometry type as declared; no empty geometries; geometries valid (`sf::st_is_valid()`). Repairing them (`st_make_valid()`) is a logged step with the number of features and the area changed, never a silent default.
+     - Identifier field present and unique; expected fields present with their types.
+     - **Layers are chosen by name.** A multi-layer source (GeoPackage, File Geodatabase) is read with an explicit layer; reading the default layer is the `matches[1]` pattern (pipeline rulebook, Principle 2).
+     - Shapefiles: the `.prj` exists (otherwise the CRS rule above applies), the encoding is known (`.cpg`), and field names truncated to 10 characters still match the spec.
+   - **Hydration and identity:** the placeholder check of Principle 1, item 2, and the file checksum.
+   - **Record what was read.** One line per file in the run manifest: path, checksum, CRS (EPSG or WKT hash), extent, resolution and dimensions or feature count, NoData, band or layer names (pipeline rulebook, Principle 9).
+3. **No implicit reprojection.**
+   - Data are brought to the project CRS and grid in one explicit, logged step, with the resampling method set by the variable type (Principle 2, item 2). Operations between layers in different CRSs stop instead of reprojecting on the fly.
+   - **Datum transformations are recorded.** When a transformation between datums is involved (e.g. WGS 84 ↔ ETRS89, or a national datum), record the transformation PROJ used (`sf::sf_proj_pipelines()`, `projinfo`) and whether transformation grids or the PROJ network were available, because the result depends on them (Principle 8, item 8).
+4. **Complete on write.** Every written file carries, in the file itself and not only in a sidecar, what a reader needs to place and interpret it:
+   - **CRS embedded** in full (WKT2 with the EPSG authority code where one exists). Shapefiles get a `.prj` and a `.cpg` (UTF-8); prefer GeoPackage, FlatGeobuf, or GeoParquet over Shapefile for new outputs.
+   - **Rasters:** extent and origin snapped exactly to the declared grid (Principle 8, item 4); dimensions, resolution, data type, NoData value, band names and descriptions, units, scale and offset where used, and `AREA_OR_POINT`; COG layout and compression (Principle 8, item 1).
+   - **NetCDF / Zarr:** CF conventions:
+     - a `grid_mapping` variable with `crs_wkt`;
+     - projected coordinate variables with `units` and `standard_name` (`projection_x_coordinate`, `projection_y_coordinate`), or `latitude` / `longitude`;
+     - `time` with `units` and `calendar`; cell bounds where cells are areas;
+     - `_FillValue`, `units`, and `long_name` per variable;
+     - global attributes `Conventions`, `title`, `source`, `history`, and the run ID.
+   - **Vectors:** a declared layer name; valid, non-empty geometries of the declared type; the identifier field; field types as specified. GeoParquet files carry the `geo` metadata (version, PROJJSON CRS, geometry encoding and types, bounding box).
+   - **Tables with coordinates or pixel IDs:** the CRS is in the column names (e.g. `x_3035`, `y_3035`) or in the declared spec and the sidecar; the pixel identifier maps to the reference grid (Principle 8, item 4).
+   - **Writing is explicit and atomic.** Write to a temporary file and rename (pipeline rulebook, Principle 8). Overwrite and append are explicit options (e.g. `delete_dsn` / `delete_layer` / `append` in `sf::st_write()`, `overwrite` in `terra`); features are never appended to a layer left by an earlier run.
+5. **Verify by reading back.** After writing, reopen the file with the same reader its consumers use, run the read checks of item 2 against the declared output spec, and compare with the object in memory: CRS, extent, resolution and dimensions or feature count, NoData, band or layer names, and a value summary (e.g. total of an extensive band, number of valid cells). For GeoTIFFs, also check the COG layout and the internal overviews (Principle 8, item 1). A file that fails is not renamed into place. `gdalinfo -json` and `ogrinfo -so -al` give the same information for a manual check.
+6. **Serialized spatial objects are not a file format.**
+   - `terra` objects hold external pointers: a `SpatRaster` or `SpatVector` saved with `saveRDS()` / `qs` is invalid after loading. Use `terra::wrap()`, or better, write a standard format.
+   - `sf` objects in `.rds` / `.qs` keep their CRS, but carry no grid or layer metadata; check them on load like any other spatial input.
+   - Anything that crosses a stage boundary or leaves the project is written in a standard geospatial format, not as a language-specific serialization.
+7. **Tooling (R).** `terra::describe()` (GDAL info), `terra::crs(x, describe = TRUE)`, `terra::compareGeom()`, `sf::st_crs()`, `sf::st_is_valid()`, `sf::st_layers()`, `sf::sf_proj_pipelines()`; outside R, `gdalinfo` / `ogrinfo`, the GDAL COG validator, and a CF checker for NetCDF.
+
+---
+
 ## Downscaling Workflow Verification Checklist
 
 Every spatial pipeline run must pass this verification gate before publishing or downstream model consumption:
@@ -412,5 +472,6 @@ Every spatial pipeline run must pass this verification gate before publishing or
 - [ ] **Dynamics Report:** Per region and period: gross-to-net ratio, unmet demand and the policy applied, cumulative shortfall versus the macro model, reversal (flicker) rate, and the share of area with extrapolated covariates.
 - [ ] **Validation Report:** accuracy against independent reference data (design, error matrix, user's and producer's accuracy, error-adjusted areas with confidence intervals), agreement across resolutions, skill relative to spatial benchmarks, and, for downscaling, allocation disagreement, figure of merit, and the hindcast results.
 - [ ] **Uncertainty Statement:** uncertainty layers distributed with the products, or the declared point estimate (which summary, which sources not quantified); regional uncertainty aggregated with spatial dependence; sensitivity of key processing parameters reported.
-- [ ] **Output Standards:** rasters are valid COGs with overview resampling by variable type; data types, NoData values, units, and share/area semantics are declared; outputs are aligned to the reference grid; every class code is in the distributed class table; rasters reproduce the tabular totals; every file has a schema-valid JSON sidecar; quick-look maps reviewed.
+- [ ] **Geospatial I/O:** every spatial input was read through the project reader against its declared spec (CRS present and equal, axis order and extent plausible, grid aligned, NoData and value domain, valid geometries, layers by name) and recorded in the manifest; no guessed CRS and no implicit reprojection; every output embeds its CRS, exact grid or geometry metadata, NoData, band and unit metadata, and format conventions (CF, GeoParquet), was written atomically, and passed the read-back check.
+- [ ] **Output Standards:** rasters are valid COGs with internal overviews down to one block on every band, resampled by the declared value type (set explicitly, never the driver default); data types, NoData values, units, and share/area semantics are declared; outputs are aligned to the reference grid; every class code is in the distributed class table; rasters reproduce the tabular totals; every file has a schema-valid JSON sidecar; quick-look maps reviewed.
 - [ ] **Lineage Tracking:** Input target versions (macro-model run ID and scenario), base year $t_0$ and observed land-cover product/version, crosswalk version and hash, NUTS/geometry version, region-membership method, pixel weights $w_i$, prior model checkpoint IDs, the ordered period vector, the allowed-transition matrix version, the unmet-demand policy, the covariate projection used per period (or the statement that priors are static), the reference data and sampling design used for validation, the uncertainty mode (ensemble size or declared point estimate), the production run ID and variant ID (with the variant table for sensitivity runs), and the full solver options are serialized alongside final downscaled rasters.
