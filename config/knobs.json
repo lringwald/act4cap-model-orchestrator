@@ -61,6 +61,7 @@
       "enum": [
         "latest",
         "20261130_GLOBIOM_generic_output_383.csv",
+        "CAPRI_act4cap27_results_20261210.csv",
         "CAPRI_act4cap27_results_20261111.csv",
         "20260319_MAGNET_AgMIP_accelerator.csv",
         "20260916_compr_scens_merge.csv",

@@ -4,7 +4,7 @@
 # =============================================================================
 # Creates a single harmonized AgMIP CSV from:
 #   - 20260319_MAGNET_AgMIP_accelerator.csv
-#   - CAPRI_act4cap27_results_20261111.csv
+#   - CAPRI_act4cap27_results_20261210.csv
 #   - Latest/declared GLOBIOM generic output CSV (e.g. 20261130_GLOBIOM_generic_output_383.csv)
 #
 # Normalizes model-specific scenario labels into the 6 canonical Act4Cap slugs:
@@ -37,13 +37,16 @@ AGMIP_SCENARIO_MAP <- list(
     "bd0_cp100" = "ghg_pricing",
     "bd1_cp100" = "ghg_pricing_biodiversity"
   ),
+  # Raw labels as written in 20261130_GLOBIOM_generic_output_383.csv (lowercased).
+  # The file also holds 24 carbon-price sensitivity runs (GHGPRICE_/GHGADDON_ at
+  # 10..200); only the *_100 runs belong to the Act4Cap scenario set.
   globiom = c(
-    "baseline_baseline"     = "base",
-    "baseline_biod"         = "biodiversity",
-    "ghgaddon_100_baseline" = "techadoption",
-    "ghgaddon_100_biod"     = "techadoption_biodiversity",
-    "ghgprice_100_baseline" = "ghg_pricing",
-    "ghgprice_100_biod"     = "ghg_pricing_biodiversity"
+    "ssp2-baseline-baseline"     = "base",
+    "ssp2-baseline-biod"         = "biodiversity",
+    "ssp2-ghgaddon_100-baseline" = "techadoption",
+    "ssp2-ghgaddon_100-biod"     = "techadoption_biodiversity",
+    "ssp2-ghgprice_100-baseline" = "ghg_pricing",
+    "ssp2-ghgprice_100-biod"     = "ghg_pricing_biodiversity"
   ),
   magnet = c(
     "gdpendoaglink_act4capa"     = "base",
@@ -57,7 +60,7 @@ AGMIP_SCENARIO_MAP <- list(
 
 DEFAULT_MODEL_FILES <- list(
   magnet = "20260319_MAGNET_AgMIP_accelerator.csv",
-  capri  = "CAPRI_act4cap27_results_20261111.csv"
+  capri  = "CAPRI_act4cap27_results_20261210.csv"
 )
 
 resolve_input_root <- function(explicit_dir = NULL) {
@@ -104,6 +107,9 @@ find_model_csv <- function(input_root, model_name, explicit_path = NULL) {
       file.path(input_root, "*", "*", target_fname)
     ))
     hits <- unique(normalizePath(hits[file.exists(hits)], winslash = "/", mustWork = FALSE))
+    # Windows paths are case-insensitive: the "magnet" and "*" globs both find
+    # MAGNET/<file>, spelled differently. Count each file once.
+    if (.Platform$OS.type == "windows") hits <- hits[!duplicated(tolower(hits))]
     if (length(hits) == 0) {
       stop(sprintf("Required %s CSV '%s' not found under %s.", toupper(model_name), target_fname, input_root), call. = FALSE)
     }
@@ -133,11 +139,52 @@ find_model_csv <- function(input_root, model_name, explicit_path = NULL) {
   cands[ord[1]]
 }
 
+# Read an AgMIP CSV whose header may name one column fewer than its rows hold.
+# CAPRI_act4cap27_results_2026* files have the header
+#   Model,Scenario,Region,Item,Variable,Year,Unit,Value
+# but 9 fields per row: an unnamed source tag ("AgMIPdata") sits before Value.
+# A plain fread() then shifts every name by one column. That layout is accepted
+# only when the extra column is the second-to-last one and holds text while the
+# last holds numbers; any other header/row mismatch stops.
+read_agmip_csv <- function(csv_path, model_name) {
+  # Parse the header line on its own: fread() on the whole file would already
+  # have padded the names to the row width with a guessed "V1".
+  hdr <- unlist(data.table::fread(text = readLines(csv_path, n = 1L, warn = FALSE),
+                                  header = FALSE, colClasses = "character"),
+                use.names = FALSE)
+  first_rows <- data.table::fread(csv_path, header = FALSE, skip = 1L, nrows = 100L,
+                                  colClasses = "character")
+  n_data <- ncol(first_rows)
+  if (n_data == length(hdr)) {
+    return(data.table::fread(csv_path))
+  }
+  if (n_data != length(hdr) + 1L || tolower(trimws(hdr[length(hdr)])) != "value") {
+    stop(sprintf(
+      "%s CSV '%s': header names %d columns but rows hold %d; layout not recognized.",
+      toupper(model_name), basename(csv_path), length(hdr), n_data
+    ), call. = FALSE)
+  }
+  col_names <- c(hdr[-length(hdr)], "source", hdr[length(hdr)])
+  dt <- data.table::fread(csv_path, header = FALSE, skip = 1L, col.names = col_names)
+  val_col <- col_names[length(col_names)]
+  if (!is.numeric(dt[[val_col]]) || is.numeric(dt[["source"]])) {
+    stop(sprintf(
+      "%s CSV '%s': unnamed extra column is not a text tag before a numeric Value; layout not recognized.",
+      toupper(model_name), basename(csv_path)
+    ), call. = FALSE)
+  }
+  message(sprintf(
+    ">>> [%s] Header names %d columns, rows hold %d: read with an extra 'source' column (values: %s), which is dropped.",
+    toupper(model_name), length(hdr), n_data, paste(unique(dt[["source"]]), collapse = ", ")
+  ))
+  dt
+}
+
 read_and_normalize_model_csv <- function(csv_path, model_name, scen_map) {
   if (!file.exists(csv_path)) {
     stop(sprintf("Input CSV for %s does not exist: %s", toupper(model_name), csv_path), call. = FALSE)
   }
-  dt <- data.table::fread(csv_path)
+  dt <- read_agmip_csv(csv_path, model_name)
   data.table::setnames(dt, tolower(trimws(names(dt))))
 
   # Convert wide year columns (e.g. 2000, 2010, ..., 2050) to long format if needed
