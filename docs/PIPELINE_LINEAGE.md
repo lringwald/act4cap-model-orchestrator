@@ -8,9 +8,9 @@ This document provides the formal, end-to-end data provenance and script executi
 
 ```mermaid
 flowchart TD
-    subgraph S0 ["Stage 0: Pipeline Orchestration & Rulebook Sync"]
-        R0["https://github.com/lringwald/agent-rules-hub\n(.rules-hub submodule)"] --> U0["tools/update_rules.sh\nR/update_rules.R"]
-        U0 --> AG[".agents/rules/ & .claude/rules/"]
+    subgraph S0 ["Stage 0: Pipeline Orchestration & Rulebook Pin Check"]
+        R0["https://github.com/lringwald/agent-rules-hub\n(.rules-hub submodule, pinned)"] --> U0["tools/check_rules.sh\nR/check_rules.R\n(read-only pin check)"]
+        AG[".agents/rules/ & .claude/rules/"] --> U0
         CFG["config/knobs.json\ndocs/routine_config.schema.json"] --> ORC["entrypoint.sh\nR/orchestrator.R"]
     end
 
@@ -62,7 +62,7 @@ flowchart TD
 ### Stage 0: Orchestration & Configuration
 * **Executable Scripts**:
   - [`entrypoint.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/entrypoint.sh): Docker entrypoint for cluster containers; resolves `CASCADE_ENGINE_SOURCE` (`vendored`, `latest_master`, `tag:*`, `snapshot:*`), records `.resolved_provenance`, enforces fail-closed startup checks (`exit 1` on missing scripts or unknown engine sources), and invokes `R/orchestrator.R`.
-  - [`tools/update_rules.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/tools/update_rules.sh) & [`R/update_rules.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/update_rules.R): Fetches, validates, and installs the latest rulebooks from `https://github.com/lringwald/agent-rules-hub` into `.agents/rules/` and `.claude/rules/`.
+  - [`tools/check_rules.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/tools/check_rules.sh) & [`R/check_rules.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/check_rules.R): Read-only check that the `.rules-hub` checkout and `.agents/rules/` / `.claude/rules/` match the agent-rules-hub commit pinned in this repository (`--remote` also reports whether the hub's `main` is ahead; `--strict` exits 1 on drift). The pin is never moved at run time; updating it is a deliberate, committed change (data-pipelines Principle 5).
   - [`tools/gen_config.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/tools/gen_config.R): Compiles `config/knobs.json` into `docs/routine_config.schema.json`, `config/knobs.generated.sh`, and `config/config.json`, scanning `00_inputs/macro_models` and `03_outputs/downscaling` with SMB-safe directory accessibility checks (`is_accessible_dir()`).
   - [`R/orchestrator.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/orchestrator.R): Main workflow scheduler validating `RESOLUTION`, `WORK_DIR`, `BIODIVERSITY_LINK_DIR`, and per-model scenario membership before launching worker processes.
   - [`R/version_labels.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/version_labels.R): Shared naming engine (`resolve_macro_output_name()`), SMB-safe `is_accessible_dir()`, and atomic file writers (`atomic_replace_file()`, `safe_fwrite()`, `safe_saveRDS()`, `write_cell_tabular_data()`) that fail loudly rather than writing partial outputs or divergent `_<pid>` files.

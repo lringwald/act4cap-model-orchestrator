@@ -211,10 +211,8 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
   fi
 fi
 
-# --- sync agent rulebooks if available ---
-if [ -f "tools/update_rules.sh" ]; then
-  bash tools/update_rules.sh 2>/dev/null || true
-fi
+# Agent rulebooks are checked against the pinned hub commit (read-only) by
+# R/orchestrator.R via R/check_rules.R; the pin is never moved at run time.
 
 # --- dispatch execution to R orchestrator ---
 echo ">>> Starting R orchestrator..."

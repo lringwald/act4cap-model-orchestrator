@@ -16,10 +16,11 @@ source('R/swat_interface.R')
 source('R/biodiversity_interface.R')
 source('R/synthesis.R')
 source('R/spatial_raster_export.R')
-source('R/update_rules.R')
+source('R/check_rules.R')
 
-# Update / sync rulebooks from https://github.com/lringwald/agent-rules-hub before execution
-tryCatch(update_agent_rules('.'), error = function(e) NULL)
+# Check (read-only) that rulebooks match the pinned agent-rules-hub commit; drift is reported, not fixed
+tryCatch(check_agent_rules('.'),
+         error = function(e) message('>>> [rules] rulebook pin check failed: ', conditionMessage(e)))
 
 # 0. Resolve execution parameters from env or config.json
 get_param <- function(key, default = NULL) {
@@ -261,7 +262,7 @@ if (nzchar(VERSION_TAG) && VERSION_TAG != "auto" && VERSION_TAG != "none") cli_a
 cli_alert_info('Execution Mode:    {fifelse(TRIAL, "TRIAL (Fast verification slice)", "FULL (Production run)")}')
 cli_alert_info('Force Re-run:      {fifelse(FORCE, "YES (Recomputing & overwriting)", "NO (Auto-resolving & reusing existing step outputs)")}')
 cli_alert_info('Allocated Cores:   {NCORES}')
-cli_alert_info('Agent Rules:       agent-rules-hub (active & synced from https://github.com/lringwald/agent-rules-hub)')
+cli_alert_info('Agent Rules:       agent-rules-hub, pinned at {fifelse(is.na(pinned_rules_hub(".")), "unknown", pinned_rules_hub("."))} (checked, not updated, at run time)')
 
 if (!dir.exists(work_dir_resolved)) {
   ok <- tryCatch({ dir.create(work_dir_resolved, recursive = TRUE); TRUE }, error = function(e) FALSE)
