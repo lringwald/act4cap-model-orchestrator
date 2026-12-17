@@ -11,12 +11,13 @@ suppressPackageStartupMessages({
 })
 
 # --- 1. Settings ---
-# NASA Earthdata Login Credentials
-earthdata_user <- Sys.getenv("EARTHDATA_USER", unset = "lringwald")
-earthdata_pass <- Sys.getenv("EARTHDATA_PASS", unset = "vWE75F_9#5m8ePU")
+# NASA Earthdata Login credentials: read from the environment only
+# (set EARTHDATA_USER and EARTHDATA_PASS in ~/.Renviron; never hard-code them).
+earthdata_user <- Sys.getenv("EARTHDATA_USER")
+earthdata_pass <- Sys.getenv("EARTHDATA_PASS")
 
 if (earthdata_user == "" || earthdata_pass == "") {
-  stop("Earthdata credentials not found. Please set them in the script or via environment variables.")
+  stop("Earthdata credentials not found. Set EARTHDATA_USER and EARTHDATA_PASS in ~/.Renviron.")
 }
 
 dest_dir <- "data/01_raw/ssp_population_sedac"
