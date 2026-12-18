@@ -64,11 +64,25 @@ if (length(ext_cols)) {
            by = c(to_col, keep_cols), .SDcols = ext_cols]
 }
 if (length(int_cols)) {
-  int <- m[, lapply(.SD, function(x) {
-    ok <- !is.na(x)
-    w_sum <- sum(w_mean[ok])
-    if (w_sum > 0) sum(x[ok] * w_mean[ok]) / w_sum else NA_real_
-  }), by = c(to_col, keep_cols), .SDcols = int_cols]
+  if (length(keep_cols)) {
+    # Shares of the source unit split by a category (e.g. simu_share_in_eco by ecoregion): the cell's share of a
+    # category is sum(share * w_mean) over ALL source units of the cell. Renormalising within (cell, category)
+    # gave every category of a mixed cell a share near 1 (a 50/50 cell came out 1.0 + 1.0), which multiplied
+    # areas and extinctions in process_csar (fix 2026-12-18).
+    int <- m[, lapply(.SD, function(x) sum(x * w_mean, na.rm = TRUE)),
+             by = c(to_col, keep_cols), .SDcols = int_cols]
+    over <- int[, lapply(.SD, sum), by = to_col, .SDcols = int_cols]
+    bad <- over[, Reduce(`|`, lapply(.SD, function(s) s > 1 + 1e-6)), .SDcols = int_cols]
+    if (any(bad)) stop("convert_spatial_data: shares of ", paste(int_cols, collapse = ", "), " sum to more than 1 in ",
+                       sum(bad), " ", to_col, " units (max ", signif(max(unlist(over[, ..int_cols])), 6), ")", call. = FALSE)
+  } else {
+    # Intensive values (rates, shares of the unit): area-weighted mean over the source units with a value
+    int <- m[, lapply(.SD, function(x) {
+      ok <- !is.na(x)
+      w_sum <- sum(w_mean[ok])
+      if (w_sum > 0) sum(x[ok] * w_mean[ok]) / w_sum else NA_real_
+    }), by = c(to_col, keep_cols), .SDcols = int_cols]
+  }
   out <- if (is.null(out)) int else merge(out, int, by = c(to_col, keep_cols))
 }
 
