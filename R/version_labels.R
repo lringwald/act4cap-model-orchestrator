@@ -2,7 +2,10 @@
 # R/version_labels.R — Standardized Output Versioning & File Naming Engine
 # =============================================================================
 # Generates uniform, reproducible version labels across all Act4Cap outputs:
-#   <model>_<scenario>_<macro_output_name>_<resolution>_<date>[_<custom_tag>][_TRIAL]
+#   <model>_<scenario>_<macro_output_name>_<resolution>_<date>[_<custom_tag>][_job<id>][_TRIAL]
+#
+# job<id> is the accelerator job ID (ACT4CAP_JOB_ID, set by entrypoint.sh): a job on the project drive can add
+# files but not overwrite them, so each job writes to its own run folder. Runs off the accelerator have none.
 #
 # Storage Standard:
 #   - Regional / Aggregated Summaries: .csv (human-readable, spreadsheet-accessible)
@@ -11,7 +14,7 @@
 #   - In-memory State / Metadata Bundles: .rds
 #
 # Unified Hierarchical Output Architecture:
-#   outputs/<macro_output_stem>/<model>/<model>_<scenario>_<res>_<date>[_<tag>][_TRIAL]_c<code state>_i<input sha256>/
+#   outputs/<macro_output_stem>/<model>/<model>_<scenario>_<res>_<date>[_<tag>][_job<id>][_TRIAL]_c<code state>_i<input sha256>/
 #   (the last part, from R/run_identity.R, names the code state and macro input of the run; set by R/orchestrator.R)
 #     ├── water_quality/   (regional summary .csv, 10km cells .parquet, composite .rds, rasters/)
 #     ├── biodiversity/    (BII/cSAR summaries .csv, 10km cells .parquet, composite .rds, rasters/)
@@ -89,6 +92,20 @@ extract_macro_output_stem <- function(macro_output = NULL, downscale_csv = NULL,
   "macro"
 }
 
+# Accelerator job ID for the output path ("" off the accelerator); digits only.
+resolve_job_id <- function() {
+  id <- Sys.getenv("ACT4CAP_JOB_ID", "")
+  if (nzchar(id) && !grepl("^[0-9]+$", id)) {
+    stop(sprintf("ACT4CAP_JOB_ID must be the numeric accelerator job ID, got '%s'.", id), call. = FALSE)
+  }
+  id
+}
+
+job_id_token <- function() {
+  id <- resolve_job_id()
+  if (nzchar(id)) paste0("job", id) else NULL
+}
+
 construct_version_tag <- function(model,
                                   scenario,
                                   macro_output = NULL,
@@ -127,8 +144,8 @@ construct_version_tag <- function(model,
   trial_str <- if (is_trial) "TRIAL" else NULL
   
   # Assemble non-empty components
-  # Format: <model>_<scenario>_<macro_output_stem>_<res>_<date>[_<custom_tag>][_TRIAL]
-  parts <- c(m_str, sc_str, macro_stem, res_clean, date_str, ctag_str, trial_str)
+  # Format: <model>_<scenario>_<macro_output_stem>_<res>_<date>[_<custom_tag>][_job<id>][_TRIAL]
+  parts <- c(m_str, sc_str, macro_stem, res_clean, date_str, ctag_str, job_id_token(), trial_str)
   parts <- parts[nzchar(parts)]
   
   # De-duplicate adjacent identical tokens if macro_stem already contained model/scenario
@@ -167,7 +184,7 @@ construct_run_folder_name <- function(model,
   # Code state and macro-input sha256 of the run (R/run_identity.R): outputs of other code or inputs get another folder
   id_str <- if (exists("act4cap_run_identity_label", mode = "function")) act4cap_run_identity_label(model) else NULL
 
-  parts <- c(m_str, sc_str, res_clean, date_str, ctag_str, trial_str, id_str)
+  parts <- c(m_str, sc_str, res_clean, date_str, ctag_str, job_id_token(), trial_str, id_str)
   parts <- parts[nzchar(parts)]
   paste(parts, collapse = "_")
 }

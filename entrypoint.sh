@@ -63,6 +63,23 @@ if ! is_task "$TASK"; then
   echo "ERROR: unknown TASK '$TASK'. Allowed: $TASKS" >&2; exit 1
 fi
 
+# --- job ID in the output path ---
+# A job on the accelerator project drive (/mnt/wdrv) can add files but not overwrite them, so every accelerator job
+# writes to its own run folder: R/version_labels.R puts job<ACT4CAP_JOB_ID> into the folder and file names.
+# WKUBE names the pod <job id>--<n>-<suffix> (e.g. 28700--170562-4k4d5) and the container's hostname is the pod name.
+# A run off the accelerator has no job ID and keeps the folder name without it.
+case "$WORK_DIR" in
+  /mnt/wdrv|/mnt/wdrv/*)
+    if [[ "${HOSTNAME:-}" =~ ^([0-9]+)--[0-9]+-[a-z0-9]+$ ]]; then
+      ACT4CAP_JOB_ID="${BASH_REMATCH[1]}"
+    else
+      echo "ERROR: WORK_DIR is on the accelerator drive but the hostname '${HOSTNAME:-}' is not a WKUBE pod name (<job id>--<n>-<suffix>); cannot put the job ID in the output path." >&2
+      exit 1
+    fi ;;
+  *) ACT4CAP_JOB_ID="" ;;
+esac
+export ACT4CAP_JOB_ID
+
 # --- banner ---
 BUILD_ID="unknown"
 [ -f .build_id ] && BUILD_ID="$(cat .build_id)"
@@ -71,6 +88,7 @@ echo ">>> Act4Cap Integrated Modelling Orchestrator"
 echo ">>> Build ID:     $BUILD_ID"
 echo ">>> Working Dir:  $PWD"
 echo ">>> Task:         $TASK"
+echo ">>> Job ID:       ${ACT4CAP_JOB_ID:-none (not an accelerator job; output path without job ID)}"
 echo ">>> Macro Model:  $MACRO_MODEL"
 echo ">>> Scenario:     $SCENARIO"
 echo ">>> SWAT+:        $RUN_SWAT"
