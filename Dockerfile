@@ -34,15 +34,26 @@ RUN if [ -d "/app/vendor/ACT4CAPbiodiversity" ]; then \
 # (vendor/gamble-cascade/VENDOR_PROVENANCE.json); there is no other copy.
 # The commit is written into the installed DESCRIPTION (RemoteSha) of a build copy, so the run can check and record it
 # (R/cascade_interface.R); the vendored files stay byte-identical to upstream.
+# Upstream does not track the generated src/RcppExports.cpp (devtools::install regenerates it), so the build copy
+# regenerates it with Rcpp::compileAttributes() before R CMD INSTALL; without it the C++ routines are not registered
+# and the zonal swaps fail at run time. The install is then checked to register every routine R/RcppExports.R calls.
 RUN set -e; \
     SRC=/app/vendor/gamble-cascade/external/cascade-core; \
     [ -f "$SRC/DESCRIPTION" ] || { echo "ERROR: vendored cascade-core missing" >&2; exit 1; }; \
     SHA="$(python3 -c 'import json;print(json.load(open("/app/vendor/gamble-cascade/VENDOR_PROVENANCE.json"))["cascade_core_commit"])')"; \
     rm -rf /tmp/cascade-core-build && cp -a "$SRC" /tmp/cascade-core-build; \
     printf 'RemoteType: git\nRemoteUrl: https://github.com/lringwald/cascade-core\nRemoteSha: %s\n' "$SHA" >> /tmp/cascade-core-build/DESCRIPTION; \
+    Rscript -e "Rcpp::compileAttributes('/tmp/cascade-core-build')"; \
+    [ -f /tmp/cascade-core-build/src/RcppExports.cpp ] || { echo "ERROR: compileAttributes wrote no src/RcppExports.cpp" >&2; exit 1; }; \
     R CMD INSTALL /tmp/cascade-core-build; \
     rm -rf /tmp/cascade-core-build; \
-    Rscript -e "stopifnot(identical(utils::packageDescription('cascadecore')\$RemoteSha, '$SHA'))"
+    Rscript -e "stopifnot(identical(utils::packageDescription('cascadecore')\$RemoteSha, '$SHA'))"; \
+    Rscript -e "ns <- asNamespace('cascadecore'); \
+      want <- grep('^_cascadecore_', unique(unlist(lapply(ls(ns), function(f) { b <- get(f, ns); if (is.function(b)) all.names(body(b)) }))), value = TRUE); \
+      have <- names(getDLLRegisteredRoutines(getLoadedDLLs()[['cascadecore']])\$.Call); \
+      miss <- setdiff(want, have); \
+      if (!length(want) || length(miss)) stop('cascadecore native routines not registered: ', paste(if (length(miss)) miss else '(none found)', collapse = ', ')); \
+      cat('cascadecore native routines registered:', paste(want, collapse = ', '), '\n')"
 
 # Verify vendored SWAT+ Python toolkit and Wine runtime for Windows SWAT+ binary
 RUN if [ ! -f "/app/vendor/act4cap-swatplus/0_run_pipeline.py" ]; then \
