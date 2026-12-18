@@ -158,7 +158,7 @@ flowchart TD
 * **Output Artifacts**:
   1. **Job Synthesis Table**: `03_outputs/<tag>/synthesis/act4cap_integrated_synthesis_<tag>.csv`
      - Includes `model`, `scenario`, `tag`, `macro_input_file`, `downscale_file`, `Ns_reg`, `year`, hydrological indicators (`total_area_km2`, `mean_runoff_coef`, `total_water_yield_mcm`, `total_n_leaching_tons`, `total_p_runoff_tons`, `total_sediment_ktons`), and biodiversity indicators (`bii_overall_index`, `total_abandoned_km2`, `restored_km2`, `csar_intactness_score`, `committed_extinctions`).
-  2. **Central Master Index**: `03_outputs/synthesis/runs_index.csv`
+  2. **Central Master Index**: `03_outputs/synthesis/runs_index.csv` (runs off the accelerator) plus `03_outputs/synthesis/runs_index/job<id>.csv`, one per accelerator job (the project drive does not let a job overwrite a file); `read_runs_index()` in `R/synthesis.R` combines them
      - Cumulative registry recording every run's directory, model, scenario, macro model file, downscale file, resolution, run date, and UTC timestamp.
   3. **Machine Manifest**: `03_outputs/<tag>/manifest.json`
      - Atomically written artifact inventory conforming to `data-pipelines.md` Principle 9, including `code_lineage` (orchestrator & `gamble-cascade` git commit/branch/remote + `.resolved_provenance`) and `inputs_provenance` (`macro_input_file`, `downscale_lu_file`, `downscale_luc_file`, `swat_simulation_source`, `biodiversity_package`).

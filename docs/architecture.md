@@ -143,7 +143,8 @@ outputs/
 │
 └── synthesis/                                             # Central index of all scenario syntheses
     ├── act4cap_integrated_synthesis_<tag>.csv
-    └── runs_index.csv                                     # Cumulative registry of all historical runs
+    ├── runs_index.csv                                     # Registry of runs off the accelerator
+    └── runs_index/job<id>.csv                             # One registry row per accelerator job (read_runs_index() combines)
 
 ## Accelerator Drive & Cluster Mount Parity
 
