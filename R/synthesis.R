@@ -17,7 +17,7 @@ suppressPackageStartupMessages({
 if (!exists('construct_act4cap_output_filenames')) {
   if (file.exists('R/version_labels.R')) source('R/version_labels.R')
 }
-if (!exists('find_master_grid_parquet')) {
+if (!exists('resolve_run_grid_mapping')) {
   if (file.exists('R/spatial_raster_export.R')) source('R/spatial_raster_export.R')
 }
 
@@ -185,7 +185,8 @@ synthesize_act4cap_results <- function(model,
   } else {
     NA_real_
   }
-  master_grid_pq <- if (exists('find_master_grid_parquet')) find_master_grid_parquet(gamble_dir) else NULL
+  # The mapping the downscaling run used, not one re-resolved now (it could be another vintage)
+  master_grid_pq <- if (!is.null(downscale_res$lu_file)) resolve_run_grid_mapping(downscale_res$lu_file, gamble_dir) else NA_character_
 
   manifest <- list(
     tag                  = fn$tag,
