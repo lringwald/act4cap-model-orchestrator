@@ -11,7 +11,10 @@ commit, never whatever vintage was last copied to the drive.
   absent on the drive        -> the pointer stays (reading it fails loudly) and the file is listed as absent
   files on the drive that the commit does not have are not linked.
 
-Usage: place_lfs_data.py SRC_DATA_DIR DST_DATA_DIR [REPORT_JSON]
+Usage: place_lfs_data.py SRC_DATA_DIR DST_DATA_DIR [REPORT_JSON] [PROVENANCE_JSON]
+
+With PROVENANCE_JSON, its "external_inputs" (files the commit keeps out of git, each with path and sha256) are
+required as well: each is linked from SRC to DST only when its sha256 matches; a missing or different file stops.
 """
 import hashlib
 import json
@@ -44,7 +47,30 @@ def sha256(path, bufsize=8 << 20):
     return h.hexdigest()
 
 
-def main(src, dst, report_path=None):
+def place_external(src, dst, prov_path):
+    with open(prov_path) as fh:
+        ext = json.load(fh).get("external_inputs", [])
+    placed, errors = [], []
+    for e in ext:
+        s, p = os.path.join(src, e["path"]), os.path.join(dst, e["path"])
+        if not os.path.isfile(s):
+            errors.append(f"{e['path']}: missing in {src}")
+            continue
+        got = sha256(s)
+        if got != e["sha256"]:
+            errors.append(f"{e['path']}: sha256 {got} differs from the pinned {e['sha256']}")
+            continue
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".ext_tmp"
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+        os.symlink(os.path.abspath(s), tmp)
+        os.replace(tmp, p)
+        placed.append({"file": e["path"], "sha256": got})
+    return placed, errors
+
+
+def main(src, dst, report_path=None, prov_path=None):
     placed, absent, mismatched = [], [], []
     t0 = time.time()
     for root, _, files in os.walk(dst):
@@ -73,8 +99,10 @@ def main(src, dst, report_path=None):
             os.symlink(os.path.abspath(s), tmp)
             os.replace(tmp, p)   # the pointer is replaced only once the link exists
             placed.append({"file": rel, "sha256": oid, "size": size})
+    ext_placed, ext_errors = place_external(src, dst, prov_path) if prov_path else ([], [])
     report = {"source": os.path.abspath(src), "placed": placed, "absent": absent,
-              "mismatched": mismatched, "seconds": round(time.time() - t0, 1)}
+              "mismatched": mismatched, "external_placed": ext_placed, "external_errors": ext_errors,
+              "seconds": round(time.time() - t0, 1)}
     if report_path:
         with open(report_path, "w") as fh:
             json.dump(report, fh, indent=1)
@@ -86,10 +114,13 @@ def main(src, dst, report_path=None):
         print(f"ERROR: {m['file']} on the drive is not the pinned version "
               f"(size {m['found_size']} vs {m['expected_size']}, sha256 {m['found_sha256']} vs {m['expected_sha256']})",
               file=sys.stderr)
-    return 1 if mismatched else 0
+    print(f">>> External inputs: {len(ext_placed)} placed and verified, {len(ext_errors)} errors")
+    for e in ext_errors:
+        print(f"ERROR: external input {e}", file=sys.stderr)
+    return 1 if (mismatched or ext_errors) else 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) not in (3, 4, 5):
         sys.exit(__doc__)
     sys.exit(main(*sys.argv[1:]))

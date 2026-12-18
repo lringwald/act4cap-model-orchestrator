@@ -125,7 +125,7 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
   fi
   echo ">>> gamble-cascade data: $GC_DATA"
   if ! python3 /app/tools/place_lfs_data.py "$GC_DATA" /tmp/gamble-cascade-live/data \
-        /tmp/gamble-cascade-live/.lfs_placement.json; then
+        /tmp/gamble-cascade-live/.lfs_placement.json /app/vendor/gamble-cascade/VENDOR_PROVENANCE.json; then
     echo "ERROR: data in $GC_DATA does not match the vendored gamble-cascade commit ${GC_COMMIT}." >&2
     exit 1
   fi
