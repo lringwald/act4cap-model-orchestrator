@@ -19,3 +19,6 @@ data/raw/
 !vendor/gamble-cascade/**/*.tif
 !vendor/gamble-cascade/**/*.qs
 !vendor/gamble-cascade/**/*.RData
+
+__pycache__/
+*.pyc
