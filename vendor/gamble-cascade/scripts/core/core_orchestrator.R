@@ -162,7 +162,7 @@ paths <- list(
   input        = "input/",
   temp         = if (!is.null(current_model_cfg$temp_dir)) current_model_cfg$temp_dir else stop("[core_orchestrator] temp_dir not set in model config. Please define temp_dir in your config.R."),
   output_dir   = if (!is.null(current_model_cfg$output_dir)) current_model_cfg$output_dir else stop("[core_orchestrator] output_dir not set in model config. Please define output_dir in your config.R."),
-  aux_files    = "aux_files",
+  aux_files    = if (dir.exists("data/aux_files")) "data/aux_files" else "aux_files",
   codes        = "codes",
   gridwork_dir = "data/aux_files/",
   input_dir    = current_model_cfg$input_dir
@@ -202,6 +202,11 @@ r2r_meta_base <- list(
 )
 
 # Save or refresh session lockfile
+use_direct_output_dir <- identical(Sys.getenv("AGMIP_DIRECT_OUTPUT_DIR", ""), "1") ||
+                         identical(basename(paths$output_dir), "gamble-cascade") ||
+                         identical(basename(paths$output_dir), output_prefix)
+target_output_dir <- if (use_direct_output_dir) paths$output_dir else file.path(paths$output_dir, output_prefix)
+
 if (!dir.exists(paths$temp)) dir.create(paths$temp, recursive = TRUE)
 session_info <- list(
   model_name    = model_name,
@@ -209,14 +214,15 @@ session_info <- list(
   run_basename  = run_basename,
   run_date      = RUN_DATE,
   output_prefix = output_prefix,
-  output_dir    = file.path(paths$output_dir, output_prefix),
+  output_dir    = target_output_dir,
   updated_at    = Sys.time()
 )
 try(saveRDS(session_info, lockfile_path), silent = TRUE)
 
-# Update output directory to include the prefix (run name and date)
-paths$output_dir <- file.path(paths$output_dir, output_prefix)
+# Update output directory (or keep direct target directory when requested)
+paths$output_dir <- target_output_dir
 if (!dir.exists(paths$output_dir)) dir.create(paths$output_dir, recursive = TRUE)
+assign(".OUTPUT_DIR_READY", TRUE, envir = .GlobalEnv)
 
 # Run manifest <output_prefix>_run_manifest.json: identity, run date and its source, code
 # versions (pipeline, engine, submodule pins, gamble-core), environment, config hash
@@ -253,6 +259,9 @@ if (!exists("scen_filter") || is.null(scen_filter)) {
 
 if (identical(scen_filter, "ALL")) {
   scen_filter <- NULL
+  # Record it in the config too: apply_globiom_filters() (aux_codes.R) takes the config's scen_filter over a NULL
+  # runtime filter, so without this every read_intermediate() fell back to the config default (e.g. "base")
+  current_model_cfg$scen_filter <- "ALL"
 }
 
 if (!is.null(scen_filter)) {
@@ -277,16 +286,12 @@ if (!is.null(scen_filter)) {
 # ---------------------------------------------------------------
 message("\n>>> Initialising Pipeline Context...")
 
-# Load the master grid mapping (dynamically pick the most recent)
-mapping_files_pq <- list.files(paths$gridwork_dir, pattern = "one_kmID_master_mapping_.*\\.parquet", full.names = TRUE)
-if(length(mapping_files_pq) > 0) {
-  mapping_grid_path_parquet <- sort(mapping_files_pq, decreasing = TRUE)[1]
-  mapping_grid_path_rds     <- sub("\\.parquet$", ".rds", mapping_grid_path_parquet)
-} else {
-  mapping_grid_path_parquet <- file.path(paths$gridwork_dir, "one_kmID_master_mapping_2026-08-12.parquet")
-  mapping_grid_path_rds     <- file.path(paths$gridwork_dir, "one_kmID_master_mapping_2026-08-12.rds")
-}
-mapping_grid_path <- if (file.exists(mapping_grid_path_parquet)) mapping_grid_path_parquet else mapping_grid_path_rds
+# Load the master grid mapping: the newest vintage by name, unless the pipeline's config.R names one
+# (grid_mapping_file; user 2026-12-01). Parquet only; no .rds twin is substituted (data-pipelines Principle 13).
+source_script("grid_mapping.R", model_dir_name)
+mapping_grid_path_parquet <- resolve_grid_mapping_file(aux_dir = paths$gridwork_dir)
+mapping_grid_path_rds     <- NA_character_
+mapping_grid_path         <- mapping_grid_path_parquet
 
 # Build columns to keep dynamically
 keep_cols <- c(
@@ -305,6 +310,10 @@ keep_cols <- c(keep_cols,
 # Add dynamic intersection column if applicable
 if (!is.null(PIXEL_INTERSECT_COL)) {
   keep_cols <- c(keep_cols, PIXEL_INTERSECT_COL)
+  # cfg$pixel_intersect_unrecoded: the unit key takes the intersect column's values from BEFORE the region recode
+  # (copied to .ns_intersect below), e.g. AGMIP ns = <cell>_BEL / <cell>_LUX inside Ns_reg BLX: the fit's groups and
+  # the predictor's covariate tables are keyed by the original country
+  if (isTRUE(current_model_cfg$pixel_intersect_unrecoded)) keep_cols <- c(keep_cols, ".ns_intersect")
 }
 
 if (file.exists(mapping_grid_path_parquet)) {
@@ -326,6 +335,22 @@ if (file.exists(mapping_grid_path_parquet)) {
   mapping_grid <- readRDS(mapping_grid_path_rds)
 } else {
   stop("Master grid mapping not found: ", mapping_grid_path_rds)
+}
+
+# REGION RECODE (cfg$region_recode, e.g. AGMIP: c(BEL = "BLX", LUX = "BLX")): merge grid regions into the
+# macro model's region BEFORE any filtering, so country_filter, Ns_reg and every downstream table use the
+# merged key. NULL (every other project) = unchanged.
+if (exists("mapping_grid") && !is.null(current_model_cfg$region_recode) &&
+    current_model_cfg$spatial_key %in% names(mapping_grid)) {
+  .rk <- current_model_cfg$spatial_key; .rr <- current_model_cfg$region_recode
+  if (!is.character(mapping_grid[[.rk]])) mapping_grid[, (.rk) := as.character(get(.rk))]   # factor-safe
+  if (isTRUE(current_model_cfg$pixel_intersect_unrecoded) && identical(PIXEL_INTERSECT_COL, .rk))
+    mapping_grid[, .ns_intersect := get(.rk)]                         # unit key before the recode (see keep_cols)
+  .hit <- mapping_grid[[.rk]] %in% names(.rr)
+  mapping_grid[.hit, (.rk) := unname(.rr[get(.rk)])]
+  message(sprintf(">>> Region recode on %s: %s (%d grid rows)", .rk,
+                  paste(sprintf("%s->%s", names(.rr), .rr), collapse = ", "), sum(.hit)))
+  rm(.rk, .rr, .hit)
 }
 
 if (exists("mapping_grid")) {
@@ -350,17 +375,18 @@ if (exists("mapping_grid")) {
       message(sprintf(">>> Strict spatial filter: Kept %d valid countries (removed %d out-of-scope countries).", length(country_filter), old_count - length(country_filter)))
     }
   } else if (!is.null(current_model_cfg$agmip_model_name)) {
-    # --- AgMIP CSV models: use GLOB_country for country-border-respecting downscaling ---
-    # GLOB_country is loaded from the parquet and used as Ns_reg
-    if ("GLOB_country" %in% names(mapping_grid)) {
+    # --- AgMIP CSV models: country-border-respecting downscaling on cfg$country_col ---
+    # (ISO3C since 2026-11-30, GLOB_country before); the same column becomes Ns_reg via spatial_key
+    .cc <- if (!is.null(current_model_cfg$country_col)) current_model_cfg$country_col else "GLOB_country"
+    if (.cc %in% names(mapping_grid)) {
       # Apply country filter
       if (!is.null(country_filter)) {
         target_countries <- unique(c(country_filter, "GLOB_NA"))
-        mapping_grid <- mapping_grid[GLOB_country %in% target_countries]
-        message(sprintf(">>> AgMIP country filter: Kept %d countries.", length(unique(mapping_grid$GLOB_country))))
+        mapping_grid <- mapping_grid[get(.cc) %in% target_countries]
+        message(sprintf(">>> AgMIP country filter on %s: Kept %d countries.", .cc, uniqueN(mapping_grid[[.cc]])))
       }
     } else {
-      warning(">>> GLOB_country not found in mapping grid for AgMIP model. Country filtering skipped.")
+      warning(sprintf(">>> %s not found in mapping grid for AgMIP model. Country filtering skipped.", .cc))
     }
   }
 
@@ -381,7 +407,12 @@ if (exists("mapping_grid")) {
   grid_dt[, y_ns := get(paste0("y_", paste0(PIXEL_RES,"km"), "ID"))]
 
   # Define compound ID (ns)
-  if (!is.null(PIXEL_INTERSECT_COL) && PIXEL_INTERSECT_COL %in% names(grid_dt)) {
+  if (isTRUE(current_model_cfg$pixel_intersect_unrecoded) && !is.null(PIXEL_INTERSECT_COL) &&
+      !is.null(current_model_cfg$region_recode)) {                  # no recode: the column is already unrecoded
+    if (!".ns_intersect" %in% names(grid_dt))
+      stop("pixel_intersect_unrecoded = TRUE needs pixel_intersect_col = the region-recode key (", current_model_cfg$spatial_key, ")")
+    grid_dt[, ns := paste0(get(paste0("EEA_", paste0(PIXEL_RES,"km"), "ID")), "_", .ns_intersect)][, .ns_intersect := NULL]
+  } else if (!is.null(PIXEL_INTERSECT_COL) && PIXEL_INTERSECT_COL %in% names(grid_dt)) {
     grid_dt[, ns := paste0(get(paste0("EEA_", paste0(PIXEL_RES,"km"), "ID")), "_", get(PIXEL_INTERSECT_COL))]
   } else {
     grid_dt[, ns := as.character(get(paste0("EEA_", paste0(PIXEL_RES,"km"), "ID")))]
@@ -535,6 +566,79 @@ gc(verbose = FALSE)
 #'
 #' ### Step 4: Land Use Downscaling
 #+ step4
+# Raster template helper: defined at top level so that a post-processing-only run (RUN_CHECKS without the
+# downscaling steps) has it too; it used to be defined inside the downscaling block only.
+ensure_template_custom <- function() {
+  if (exists("template_custom", envir = .GlobalEnv) && !is.null(get("template_custom", envir = .GlobalEnv))) {
+    return(get("template_custom", envir = .GlobalEnv))
+  }
+  
+  template_cache_file <- file.path(paths$output_dir, paste0("template_custom_", PIXEL_RES, "km.tif"))
+  if (file.exists(template_cache_file)) {
+    tmpl <- terra::rast(template_cache_file)
+    assign("template_custom", tmpl, envir = .GlobalEnv)
+    return(tmpl)
+  }
+  
+  buffer_1km_path <- file.path(paths$gridwork_dir, "../aux_files/INSPIRE_Europe_buffer_1km.tif")
+  if (!file.exists(buffer_1km_path)) {
+    buffer_1km_path <- file.path(paths$gridwork_dir, "INSPIRE_Europe_buffer_1km.tif")
+  }
+  
+  if (file.exists(buffer_1km_path) && exists("mapping_grid_path_parquet") && file.exists(mapping_grid_path_parquet)) {
+    cli::cli_alert_info("Generating specialized template from mapping grid...")
+    reso_num <- PIXEL_RES
+    base_id_col <- paste0("EEA_", reso_num, "kmID")
+    x_col <- paste0("x_", reso_num, "kmID")
+    y_col <- paste0("y_", reso_num, "kmID")
+    
+    mg_mask <- arrow::read_parquet(
+      mapping_grid_path_parquet,
+      col_select = tidyselect::any_of(unique(c(base_id_col, "GLOB_country", "NUTS0", "CAPRI_NUTS",
+                                               current_model_cfg$country_col, x_col, y_col))),
+      memory_map = FALSE
+    )
+    
+    mg_coords <- data.frame(
+      x = mg_mask[[x_col]],
+      y = mg_mask[[y_col]],
+      z = mg_mask[[base_id_col]]
+    )
+    tmpl <- terra::rast(mg_coords, type = "xyz")
+    names(tmpl) <- base_id_col
+    
+    if (!is.null(country_filter)) {
+      is_target <- mg_mask$GLOB_country %in% c(country_filter, "GLOB_NA")
+      .cc <- current_model_cfg$country_col
+      if (!is.null(.cc) && .cc %in% names(mg_mask)) {        # e.g. ISO3C, with the same region recode
+        .cv <- as.character(mg_mask[[.cc]]); .rr <- current_model_cfg$region_recode
+        if (!is.null(.rr)) .cv[.cv %in% names(.rr)] <- unname(.rr[.cv[.cv %in% names(.rr)]])
+        is_target <- is_target | (.cv %in% country_filter)
+      }
+      if ("NUTS0" %in% names(mg_mask)) {
+        is_target <- is_target | (mg_mask$NUTS0 %in% country_filter)
+      }
+      if ("CAPRI_NUTS" %in% names(mg_mask)) {
+        is_target <- is_target | (substr(mg_mask$CAPRI_NUTS, 1, 2) %in% country_filter)
+      }
+      target_ids <- unique(mg_mask[is_target, ][[base_id_col]])
+      
+      template_vals <- terra::values(tmpl)
+      template_vals[!(template_vals %in% target_ids)] <- NA
+      terra::values(tmpl) <- template_vals
+    }
+    
+    try(terra::writeRaster(tmpl, template_cache_file, overwrite = TRUE), silent = TRUE)
+    assign("template_custom", tmpl, envir = .GlobalEnv)
+    return(tmpl)
+  }
+  # No silent fallback: without a template the scenario chunks skipped their rasters and post-processing
+  # failed later with "unable to find an inherited method for function 'values' for signature x = NULL"
+  stop("No raster template: need ", file.path(paths$gridwork_dir, "INSPIRE_Europe_buffer_1km.tif"),
+       " (or ", template_cache_file, ") and the grid mapping parquet (mapping_grid_path_parquet",
+       if (exists("mapping_grid_path_parquet")) paste0(" = ", mapping_grid_path_parquet) else ", not set", ")")
+}
+
 # --- Land Use Downscaling ---
 cat("DEBUG RUN_DS_LU:", RUN_DS_LU, "RUN_DS_LSU:", RUN_DS_LSU, "exists(RUN_DS_ECONOMICS):", exists("RUN_DS_ECONOMICS"), "\n")
 if (exists("RUN_DS_ECONOMICS")) cat("DEBUG RUN_DS_ECONOMICS:", RUN_DS_ECONOMICS, "\n")
@@ -560,67 +664,6 @@ if (RUN_DS_LU || RUN_DS_LSU || (exists("RUN_DS_ECONOMICS") && RUN_DS_ECONOMICS))
       current_model_cfg$scenario_mapping[[1]]
     }
     active_scenarios <- c(intersect(ordered_scens, active_scenarios), setdiff(active_scenarios, ordered_scens))
-  }
-
-  # Helper to provide dynamic template custom for rasterization
-  ensure_template_custom <- function() {
-    if (exists("template_custom", envir = .GlobalEnv) && !is.null(get("template_custom", envir = .GlobalEnv))) {
-      return(get("template_custom", envir = .GlobalEnv))
-    }
-    
-    template_cache_file <- file.path(paths$output_dir, paste0("template_custom_", PIXEL_RES, "km.tif"))
-    if (file.exists(template_cache_file)) {
-      tmpl <- terra::rast(template_cache_file)
-      assign("template_custom", tmpl, envir = .GlobalEnv)
-      return(tmpl)
-    }
-    
-    buffer_1km_path <- file.path(paths$gridwork_dir, "../aux_files/INSPIRE_Europe_buffer_1km.tif")
-    if (!file.exists(buffer_1km_path)) {
-      buffer_1km_path <- file.path(paths$gridwork_dir, "INSPIRE_Europe_buffer_1km.tif")
-    }
-    
-    if (file.exists(buffer_1km_path) && exists("mapping_grid_path_parquet") && file.exists(mapping_grid_path_parquet)) {
-      cli::cli_alert_info("Generating specialized template from mapping grid...")
-      reso_num <- PIXEL_RES
-      base_id_col <- paste0("EEA_", reso_num, "kmID")
-      x_col <- paste0("x_", reso_num, "kmID")
-      y_col <- paste0("y_", reso_num, "kmID")
-      
-      mg_mask <- arrow::read_parquet(
-        mapping_grid_path_parquet,
-        col_select = tidyselect::any_of(c(base_id_col, "GLOB_country", "NUTS0", "CAPRI_NUTS", x_col, y_col)),
-        memory_map = FALSE
-      )
-      
-      mg_coords <- data.frame(
-        x = mg_mask[[x_col]],
-        y = mg_mask[[y_col]],
-        z = mg_mask[[base_id_col]]
-      )
-      tmpl <- terra::rast(mg_coords, type = "xyz")
-      names(tmpl) <- base_id_col
-      
-      if (!is.null(country_filter)) {
-        is_target <- mg_mask$GLOB_country %in% c(country_filter, "GLOB_NA")
-        if ("NUTS0" %in% names(mg_mask)) {
-          is_target <- is_target | (mg_mask$NUTS0 %in% country_filter)
-        }
-        if ("CAPRI_NUTS" %in% names(mg_mask)) {
-          is_target <- is_target | (substr(mg_mask$CAPRI_NUTS, 1, 2) %in% country_filter)
-        }
-        target_ids <- unique(mg_mask[is_target, ][[base_id_col]])
-        
-        template_vals <- terra::values(tmpl)
-        template_vals[!(template_vals %in% target_ids)] <- NA
-        terra::values(tmpl) <- template_vals
-      }
-      
-      try(terra::writeRaster(tmpl, template_cache_file, overwrite = TRUE), silent = TRUE)
-      assign("template_custom", tmpl, envir = .GlobalEnv)
-      return(tmpl)
-    }
-    return(NULL)
   }
 
   # One-time cleanup of cumulative multi-scenario output files if starting fresh from the first scenario

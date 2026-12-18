@@ -225,7 +225,30 @@ solve_biascorr_lu     <- function(targets,
     overlap_priors_cols <- intersect(mnl_priors_cols,exo_priors_cols)
     
     
-    if(!is.null(predict_model)) {
+    if (inherits(predict_model, "transition_utility_adapter")) {
+      # --- TRANSITION-UTILITY ADAPTER PATH ---
+      # The adapter receives what a state-dependent model needs: the from-class, the units, the
+      # time step and the region's current state (`areas`, all classes, start of this step). It
+      # returns log-utilities in the from-class gauge (staying = 0), one column per requested
+      # to-class. A missing column or a non-finite value stops: no silent zero utilities.
+      curr_priors_mu_hat <- predict_model$utilities(from_class = curr_lu, ns = ns_avail,
+                                                    to_class = curr_lu_to, timestep = timestep,
+                                                    areas = areas)
+      if (!is.matrix(curr_priors_mu_hat) || !identical(dim(curr_priors_mu_hat), c(n, p)) ||
+          !identical(rownames(curr_priors_mu_hat), ns_avail) ||
+          !identical(colnames(curr_priors_mu_hat), curr_lu_to))
+        stop(err_txt, ": transition_utility_adapter must return a ", n, " x ", p,
+             " matrix with rownames = units and colnames = to-classes in the order requested")
+      if (any(!is.finite(curr_priors_mu_hat)))
+        stop(err_txt, ": transition_utility_adapter returned non-finite utilities")
+      curr_priors_mu_hat[] <- pmin(curr_priors_mu_hat, options$MAX_EXP)
+      curr_priors_mu_hat[] <- pmax(curr_priors_mu_hat, log(options$MIN_EXP))
+      scale_mnl_utility_exp <- mean(exp(curr_priors_mu_hat), na.rm = TRUE)
+      # every to-class has a model utility here, so exogenous priors are blended with it
+      # (combine_utilities) instead of replacing it
+      mnl_priors_cols <- curr_lu_to
+      overlap_priors_cols <- intersect(mnl_priors_cols, exo_priors_cols)
+    } else if(!is.null(predict_model)) {
       # --- DYNAMIC S4 PREDICTION PATH ---
       pred_cols <- curr_lu_to
       curr_priors_mu_hat <- matrix(0, n, length(pred_cols))
@@ -319,17 +342,12 @@ solve_biascorr_lu     <- function(targets,
     curr_priors[ns_avail, setdiff(colnames(curr_priors_mu_hat),overlap_priors_cols)] <- curr_priors_mu_hat[ns_avail ,setdiff(colnames(curr_priors_mu_hat),overlap_priors_cols)]
     curr_priors[ns_avail, setdiff(colnames(curr_priors_mu_exo),overlap_priors_cols)] <- curr_priors_mu_exo[ns_avail ,setdiff(colnames(curr_priors_mu_exo),overlap_priors_cols)]
     
-    # Exponentiation
-    curr_priors <- exp(curr_priors) # e^U_Total
-    # Final Renormalization
-    # Denominator = 1 (for baseline e^U_Base) + sum(all e^U_Total)
-    # Calculate final transition probabilities: P_j = e^U_j / D_Total
-    curr_priors[is.na(curr_priors)] <- 0
-    curr_priors <- sweep(curr_priors,
-                         1, 
-                         rowSums(cbind(rep(1,nrow(curr_priors)),
-                                       curr_priors)), 
-                         "/")    
+    # Exponentiation: pass odds e^U_Total directly to allocate_mnl(),
+    # which applies the single MNL softmax (1 + sum_k x_k * e^U_k).
+    max_u <- if (!is.null(options$MAX_EXP)) min(options$MAX_EXP, 700) else 700
+    min_u <- if (!is.null(options$MIN_EXP) && options$MIN_EXP > 0) log(options$MIN_EXP) else log(1e-12)
+    curr_priors <- pmin(pmax(curr_priors, min_u), max_u)
+    curr_priors <- exp(curr_priors) # e^U_Total (odds)
     curr_priors[is.na(curr_priors)] <- 0
     
     # --- 5. Feasibility Checks (Diagnostics) ---

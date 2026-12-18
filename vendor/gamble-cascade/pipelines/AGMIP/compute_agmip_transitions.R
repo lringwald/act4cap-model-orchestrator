@@ -64,9 +64,11 @@ if (exists("current_model_cfg") && !is.null(current_model_cfg$agmip_model_name) 
 if (exists("scen_filter") && !is.null(scen_filter)) {
   scens_to_keep <- tolower(unique(c(scen_filter, sub(".*::", "", scen_filter))))
   temp_targets <- temp_targets[scenario %in% scens_to_keep | sub(".*::", "", scenario) %in% scens_to_keep]
-} else if (exists("current_model_cfg") && !is.null(current_model_cfg$base_scen)) {
-  temp_targets <- temp_targets[scenario %in% tolower(current_model_cfg$base_scen) | sub(".*::", "", scenario) %in% tolower(current_model_cfg$base_scen)]
 }
+# scen_filter is NULL only when the run asks for all scenarios (scen_filter = "ALL", core_orchestrator.R), as the
+# compile step does: transition every compiled scenario. (It used to fall back to the base scenario, so an "ALL"
+# run downscaled the base scenario only.)
+message(sprintf(">>> [AgMIP transitions] Scenarios: %s", paste(sort(unique(temp_targets$scenario)), collapse = ", ")))
 
 temp_targets[, year := as.integer(year)]
 setorder(temp_targets, model, scenario, Ns_reg, lu_class, year)

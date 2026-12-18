@@ -1,0 +1,31 @@
+# Project spec — see LAMASUS_GLOBIOM/project_spec.yaml for the format. Decisions 2026-11-26.
+project: AGMIP
+macro_model: [CAPRI, CLUMONDO, GLOBIOM, IMAGE, MAGNET]   # ACT4CAP27 AgMIP downscaled models
+legend:
+  table: newest                      # data/aux_files/LUM_thematic_mapping_<date>.csv, newest vintage by name (scripts/core/legend_table.R)
+  column: AGMIP                      # coarse codes: BUI, CRP|ARA, CRP|PRM, FOR|MAN, FOR|PRIM, GRS, OLD, ONV, NODATA
+  covariate_level: AGMIP             # coarsest level every model's downscaling state can supply (CLUMONDO depth)
+  level1: AGMIP__level1
+refinements: []                      # no HRL crop split in estimation
+downscaling_expansion:               # each model's finer classes inherit their coarse parent's betas
+  rule: parents_by_prefix            # scripts/core/expand_prior_betas.R; e.g. CRP|ARA|CGR|MAI -> CRP|ARA
+  coarse: [BUI, CRP|ARA, CRP|PRM, FOR|MAN, FOR|PRIM, GRS, OLD, ONV]
+re_group: ISO3C                        # user 2026-11-26; column in one_kmID_master_mapping_2026-08-12 (and 08-06/08-07)
+macro_region: ISO3C
+land_use_source:
+  product: iBIOM LUM 100 m -> 1 km shares (data/SOURCES.md)
+  vintage: 2026-11-26
+  code_universe: data/02_intermediate/ibiom_lum_class_universe_2026-11-26.csv   # legend must be complete for these codes
+  years: [2000, 2010, 2018]
+grid_mapping: one_kmID_master_mapping_2026-11-27b.parquet   # SHA-256 ec87757c858a...0f36; region-consistent vintage (data/SOURCES.md)
+estimation:                          # input space the prior is FITTED on
+  pixel_res_km: 10
+  intersect: NUTS3
+  socio_economic: observed           # GDP / Pop of the covariate years in the 1 km prior parquet (driver COV_YEARS)
+downscaling:                         # input space the downscaler PREDICTS on; may differ from estimation in resolution
+  pixel_res_km: 10
+  intersect: NUTS3
+  socio_economic: TBD                # GDP / POP projections (being built on gamble-cascade claude/lamasus-wkube)
+  # Requirement (user 2026-11-26): the downscaling design is produced in the same pass as the estimation
+  # design, and a later downscaling-resolution change rebuilds only this space, not the fit. TODO: not yet
+  # implemented as one step (BMLEH builds it separately: gamble_model/build_downscale_xmat.R).

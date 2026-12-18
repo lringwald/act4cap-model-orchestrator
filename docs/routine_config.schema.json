@@ -31,9 +31,9 @@
       "INPUT_FILE": {
         "type": "string",
         "title": "Macro Model Input File / Vintage",
-        "description": "Macro Model Input File / Vintage -- Specific macro-economic data vintage to process from the model outputs folder. Select 'latest' to automatically detect the newest date vintage available, or choose a specific vintage from the dropdown menu.",
-        "default": "latest",
-        "enum": ["latest", "20261130_GLOBIOM_generic_output_383.csv", "CAPRI_act4cap27_results_20261210.csv", "CAPRI_act4cap27_results_20261111.csv", "20260319_MAGNET_AgMIP_accelerator.csv", "20260916_compr_scens_merge.csv", "CAPRI_act4cap27_results_20260518.csv"]
+        "description": "Macro Model Input File / Vintage -- Required. The macro-model input file, looked up under WORK_DIR/INPUT_DIR (<model>/, merged/, top level): one file name for all models, or model=file pairs separated by commas (e.g. globiom=20261130_GLOBIOM_generic_output_383.csv,capri=CAPRI_act4cap27_results_20261210.csv). Its sha256 is recorded with the outputs. 'latest' auto-detection was removed (2026-12-18): a run names its inputs. OPTIONAL: leave empty for the built-in default.",
+        "default": "",
+        "enum": ["20261130_GLOBIOM_generic_output_383.csv", "CAPRI_act4cap27_results_20261210.csv", "CAPRI_act4cap27_results_20261111.csv", "20260319_MAGNET_AgMIP_accelerator.csv", "20260916_compr_scens_merge.csv", "CAPRI_act4cap27_results_20260518.csv"]
       },
       "CUSTOM_INPUT_FILE": {
         "type": "string",
@@ -90,7 +90,7 @@
       "YEARS": {
         "type": "string",
         "title": "Time Horizon / Years",
-        "description": "Time Horizon / Years -- Simulation years to process. 'all' downscales and simulates all standard time steps (2000, 2010, 2020, 2030, 2040, 2050); or pass comma-separated years.",
+        "description": "Time Horizon / Years -- Model years to downscale besides the base year, passed to gamble-cascade as AGMIP_YEARS; 'all' keeps every year of the input file. Comma-separated, e.g. 2030,2050.",
         "default": "all",
         "enum": [
           "all",
@@ -186,13 +186,10 @@
       "CASCADE_ENGINE_SOURCE": {
         "type": "string",
         "title": "Cascade Engine Source Mode",
-        "description": "Cascade Engine Source Mode -- Code lineage and source mode: 'live' refreshes gamble-cascade and submodules from GitHub if reachable and records the resolved commit SHA in .resolved_provenance; 'vendored' strictly uses the container's pinned /app/vendor/gamble-cascade without network calls; 'freeze' runs live and writes an immutable snapshot under 01_interimmodel/snapshots/<RUN_DATE>; 'snapshot' executes strictly from a frozen snapshot on persistent storage.",
-        "default": "live",
+        "description": "Cascade Engine Source Mode -- Only 'vendored': the gamble-cascade commit bundled in the image (vendor/gamble-cascade/VENDOR_PROVENANCE.json, with its cascade-core pin); its large data files are taken from WORK_DIR/01_interimmodel/gamble-cascade/data only when their sha256 matches the commit's Git LFS pointers. The former 'live', 'freeze' and 'snapshot' modes ran unpinned code and were removed (2026-12-18).",
+        "default": "vendored",
         "enum": [
-          "live",
-          "vendored",
-          "freeze",
-          "snapshot"
+          "vendored"
         ]
       },
       "SWATPLUS_DIR": {

@@ -1,0 +1,49 @@
+{
+  "built": "2026-12-04 22:26:48 CET",
+  "code_commit": "201cb5d34e35909692c148eeb5d30b692f717967",
+  "token_equivalents": [
+    ["HI", "IR"],
+    ["other", "unmanaged"]
+  ],
+  "inputs": {
+    "predictor": {
+      "path": "../gamble-core/output/prod_fits/globiom-cfec878/gamble_predictor_LAMASUS_GLOBIOM_2026-12-04_cfec878.rds",
+      "sha256": "8139fbdc4363053fd584bdd724dc85718b69ab2f76b17aa51bb01cb9104e7dc7"
+    },
+    "design": {
+      "path": "../gamble-core/output/designs/gprod-designs-2026-12-03e/pixel_model_inputs_LAMASUS_GLOBIOM.rds",
+      "sha256": "3b3f4c8fa6ba8e505554091691edf4259609ad95a7102c39ce94368295cdd0e7"
+    },
+    "thematic_mapping": {
+      "path": "data/aux_files/LUM_thematic_mapping_2026-12-04.csv",
+      "sha256": "96c6880f3b84ef9f69fea58fde5da3507194a140910774c6e9b4dc4b1e7faa35"
+    },
+    "start_map": {
+      "path": "P:/globiom/Projects/LAMASUS/DS_results/runs/cp-predictor-20261202-local/temp/processed_ds_start_map_10km_by_GLOB_NUTS3_LAMASUS_GLOBIOM_LAMASUS_CP_baseline_20261202.qs",
+      "sha256": "5af33d8956f736a03d1277a1d60e98a39df3f8b125067c298bc6ec1c3d04401b"
+    },
+    "targets": {
+      "path": "P:/globiom/Projects/LAMASUS/DS_results/runs/cp-predictor-20261202-local/temp/LUC_targets_full_LAMASUS_GLOBIOM_LAMASUS_CP_baseline_20261202.qs",
+      "sha256": "7794a56513c53e30c73e09081d255610b7bf3435d26e1836c96372aa7ec0516a"
+    },
+    "class_map_overrides": {
+      "path": "data/aux_files/predictor_crosswalks/globiom-cfec878_class_map_overrides.csv",
+      "sha256": "8445f6506f9a75428a1f9ae4b69491f0f44536a2b0ffb0541b0a833f633a9619",
+      "rules": 11
+    }
+  },
+  "counts": {
+    "regions": 28,
+    "regions_without_fitted_group": 2,
+    "regions_labelled_from_start_map": 2,
+    "classes": 144,
+    "class_rows": 150,
+    "by_method": {
+      "crosswalk": 19,
+      "crosswalk_prefix": 68,
+      "override": 55,
+      "nodata": 1,
+      "crosswalk_family": 1
+    }
+  }
+}

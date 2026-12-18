@@ -1,0 +1,307 @@
+---
+title: "AgMIP Transition Targets Report"
+subtitle: "Regional gross land-use transitions (Step 3) before downscaling"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 3
+    theme: flatly
+    self_contained: true
+params:
+  bundle_path: ""
+---
+
+```{r setup, include=FALSE}
+# Adapted from pipelines/BIOCLIMA3_CAPRI/transition_report_template.Rmd for AgMIP: country regions,
+# several periods and scenarios, the model's own classes. Persistence (from_class == to_class) is part of
+# the transition table; every "gross transition" figure below excludes it.
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, out.width = "100%")
+library(data.table)
+library(plotly)
+library(DT)
+library(htmltools)
+
+b  <- readRDS(params$bundle_path)
+tr <- as.data.table(b$transitions)
+sector_of <- function(cls) {
+  fcase(grepl("_other$", cls), "Outside model (_other)", grepl("^CRP\\|ARA", cls), "Cropland (arable)",
+        grepl("^CRP\\|PRM", cls), "Cropland (permanent)", grepl("^CRP", cls), "Cropland",
+        grepl("^GRS", cls), "Grassland", grepl("^FOR", cls), "Forest", grepl("^ONV", cls), "Other natural vegetation",
+        grepl("^(OLD|NLD)", cls), "Other land", grepl("^BUI", cls), "Built-up", default = "Other")
+}
+tr[, `:=`(from_sector = sector_of(from_class), to_sector = sector_of(to_class))]
+gross <- tr[from_class != to_class]
+
+scens     <- b$scens
+scen_base <- b$scen_base
+scen_pol  <- setdiff(scens, scen_base)
+yrs       <- sort(unique(tr$year))
+prev_of   <- setNames(c(b$base_year, head(yrs, -1)), yrs)       # period start for each period end
+period_lb <- function(y) paste0(prev_of[as.character(y)], "–", y)
+
+fmt_km2 <- function(x, d = 0) format(round(x, d), big.mark = ",", scientific = FALSE, trim = TRUE)
+fmt_pct <- function(x, d = 1) ifelse(is.na(x), "n/a", sprintf(paste0("%+.", d, "f%%"), x))
+
+# One colour per scenario, fixed order (colour-blind-safe Okabe-Ito)
+scen_cols <- setNames(c("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#000000")[seq_along(scens)],
+                      c(scen_base, scen_pol))
+sector_cols <- c("Cropland (arable)" = "#E69F00", "Cropland (permanent)" = "#D55E00", "Cropland" = "#E69F00",
+                 "Grassland" = "#F0E442", "Forest" = "#009E73", "Other natural vegetation" = "#56B4E9",
+                 "Other land" = "#999999", "Built-up" = "#CC79A7", "Outside model (_other)" = "#DDDDDD", "Other" = "#666666")
+
+house <- function(p, title_text, height = 480, margin = list(l = 70, r = 30, t = 80, b = 70), ...) {
+  p %>% layout(title = list(text = title_text, x = 0.01, xanchor = "left", font = list(size = 14)),
+               font = list(family = "Segoe UI, -apple-system, sans-serif", size = 11),
+               height = height, margin = margin,
+               legend = list(orientation = "h", x = 0.01, y = 1.02, yanchor = "bottom"), ...) %>%
+    config(responsive = TRUE, displaylogo = FALSE)
+}
+
+tot <- gross[, .(gross_km2 = sum(value)), by = scenario]
+tot[, diff_vs_base_pct := (gross_km2 / tot[scenario == scen_base, gross_km2] - 1) * 100]
+```
+
+<style>
+  .main-container { max-width: 1140px !important; }
+  .tier-banner { background: #f8f9fa; border: 1px solid #d0d7de; border-left: 5px solid #e67e22;
+                 padding: 12px 16px; border-radius: 6px; margin-bottom: 20px; font-size: 0.9rem; }
+</style>
+
+<div class="tier-banner">
+<strong>Document tier: Exploratory (internal diagnostic, transition targets)</strong><br>
+<strong>Run:</strong> <code>`r b$run_id`</code> (`r b$model`) &nbsp;|&nbsp; <strong>Run code:</strong> <code>`r b$run_branch` @ `r b$run_commit``r if (b$run_dirty) " (dirty)" else ""`</code>
+&nbsp;|&nbsp; <strong>cascade-core:</strong> <code>`r b$engine_commit`</code> (matches pin: `r b$engine_pin_ok`)<br>
+<strong>Prior:</strong> <code>`r b$prior_source`</code>`r if (b$prior_source != "none") paste0(", predictor <code>", b$predictor, "</code>, C.1 <code>", b$c1_status, "</code>, override = <code>", b$c1_override, "</code>") else ""`
+&nbsp;|&nbsp; <strong>Report built:</strong> `r b$build_time` (report code <code>`r b$report_sha`</code>)<br>
+`r if (isTRUE(b$c1_override)) "<strong>Interim:</strong> the C.1 convergence override is on; these results are not reportable.<br>" else ""`
+All numbers come from this run's own files: <code>`r basename(b$sources$transitions)`</code> and the run directory.
+</div>
+
+## 1. Summary
+
+The table lists the regional gross transition targets that the downscaling has to place, for every scenario. They run from `r b$base_year` to `r max(yrs)` in `r length(yrs)` period(s): `r paste(sapply(yrs, period_lb), collapse = ", ")`. **Gross** means area that changes class: area that stays in its class is left out. The targets cover `r uniqueN(tr$Ns_reg)` regions (countries).
+
+```{r summary-table}
+per <- dcast(gross[, .(km2 = sum(value)), by = .(scenario, period = sapply(year, period_lb))], scenario ~ period, value.var = "km2")
+st  <- merge(tot, per, by = "scenario")
+st[, scenario := factor(scenario, levels = names(scen_cols))]
+setorder(st, scenario)
+setnames(st, c("gross_km2", "diff_vs_base_pct"), c("Gross, all periods (km²)", "vs base (%)"))
+datatable(st, rownames = FALSE, options = list(dom = "t", scrollX = TRUE, pageLength = 20),
+          caption = "Gross transition targets (km², persistence excluded) by scenario and period.") %>%
+  formatRound(columns = setdiff(names(st), c("scenario", "vs base (%)")), digits = 0) %>%
+  formatRound(columns = "vs base (%)", digits = 1)
+```
+
+```{r period-chart}
+pp <- gross[, .(km2 = sum(value)), by = .(scenario, period = sapply(year, period_lb))]
+p <- plot_ly()
+for (s in names(scen_cols)) p <- p %>% add_bars(data = pp[scenario == s], x = ~period, y = ~km2, name = s, marker = list(color = scen_cols[[s]]))
+house(p, "Gross transition targets per period (km²)", barmode = "group",
+      xaxis = list(title = ""), yaxis = list(title = "km²", tickformat = ",d"))
+```
+
+---
+
+## 2. Flows between sectors
+
+These diagrams show the gross flows between sectors over all periods. Flows under 1 km² are left out; Section 7 has every flow.
+
+### Sankey by scenario {.tabset .tabset-pills}
+
+```{r sankey, results='asis'}
+render_sankey <- function(dt) {
+  agg <- dt[, .(value = sum(value)), by = .(from_sector, to_sector)][value >= 1]
+  u_from <- sort(unique(agg$from_sector)); u_to <- sort(unique(agg$to_sector))
+  lab <- c(paste0(u_from, " (from)"), paste0(u_to, " (to)"))
+  col <- unname(c(sector_cols[u_from], sector_cols[u_to])); col[is.na(col)] <- "#666666"
+  agg[, `:=`(src = match(from_sector, u_from) - 1L, tgt = length(u_from) + match(to_sector, u_to) - 1L)]
+  plot_ly(type = "sankey", orientation = "h", arrangement = "snap",
+          node = list(label = lab, color = col, pad = 12, thickness = 16),
+          link = list(source = agg$src, target = agg$tgt, value = round(agg$value, 1), color = "rgba(150,160,170,0.4)")) %>%
+    layout(height = 520, margin = list(l = 10, r = 10, t = 20, b = 10)) %>% config(displaylogo = FALSE)
+}
+for (s in names(scen_cols)) {
+  cat("\n\n#### ", s, "\n\n")
+  print(tagList(render_sankey(gross[scenario == s])))
+}
+```
+
+### Cross-sector volumes
+
+```{r macro-bars}
+mc <- gross[from_sector != to_sector, .(km2 = sum(value)), by = .(scenario, pathway = paste0(from_sector, " → ", to_sector))]
+ord <- mc[scenario == scen_base][order(-km2)]$pathway
+ord <- c(ord, setdiff(unique(mc$pathway), ord))
+mc  <- mc[pathway %in% head(ord, 20)]
+p <- plot_ly()
+for (s in names(scen_cols)) p <- p %>% add_bars(data = mc[scenario == s], x = ~factor(pathway, levels = head(ord, 20)), y = ~km2,
+                                                 name = s, marker = list(color = scen_cols[[s]]))
+house(p, "Largest 20 cross-sector flows, all periods (km²)", height = 520, margin = list(l = 70, r = 25, t = 80, b = 170),
+      barmode = "group", xaxis = list(title = "", tickangle = -35), yaxis = list(title = "km²", tickformat = ",d"))
+```
+
+---
+
+## 3. Class transition matrices
+
+These are the gross matrices over all periods (km²). The diagonal (persistence) is left out.
+
+### Matrix by scenario {.tabset .tabset-pills}
+
+```{r heatmaps, results='asis'}
+mat_of <- function(dt, all_c) {
+  m <- dcast(merge(CJ(from_class = all_c, to_class = all_c), dt[, .(value = sum(value)), by = .(from_class, to_class)],
+                   by = c("from_class", "to_class"), all.x = TRUE)[is.na(value), value := 0],
+             from_class ~ to_class, value.var = "value")
+  mm <- as.matrix(m[, -1]); rownames(mm) <- m$from_class; mm
+}
+all_c <- sort(unique(c(gross$from_class, gross$to_class)))
+heat <- function(mm, title_text, diverging = FALSE) {
+  z <- mm; z[z == 0] <- NA
+  args <- list(x = colnames(mm), y = rownames(mm), z = z, type = "heatmap",
+               hovertemplate = "From: %{y}<br>To: %{x}<br>%{z:,.1f} km²<extra></extra>", colorbar = list(title = "km²"))
+  if (diverging) { mx <- max(abs(mm)); args <- c(args, list(colorscale = "RdBu", reversescale = TRUE, zmin = -mx, zmax = mx)) }
+  else args <- c(args, list(colorscale = "Blues", reversescale = TRUE))
+  do.call(plot_ly, args) %>%
+    house(title_text, height = 650, margin = list(l = 170, r = 60, t = 60, b = 170),
+          xaxis = list(title = "To", tickangle = -45, tickfont = list(size = 9)),
+          yaxis = list(title = "From", autorange = "reversed", tickfont = list(size = 9)))
+}
+mats <- lapply(setNames(names(scen_cols), names(scen_cols)), function(s) mat_of(gross[scenario == s], all_c))
+for (s in names(scen_cols)) {
+  cat("\n\n#### ", s, "\n\n")
+  print(tagList(heat(mats[[s]], sprintf("%s: gross transitions, all periods (km²)", s))))
+}
+```
+
+### Difference from `r scen_base` {.tabset .tabset-pills}
+
+```{r heat-diff, results='asis'}
+if (!length(scen_pol)) cat("Only one scenario in this run.\n")
+for (s in scen_pol) {
+  cat("\n\n#### ", s, " − ", scen_base, "\n\n")
+  print(tagList(heat(mats[[s]] - mats[[scen_base]], sprintf("%s minus %s (km²)", s, scen_base), diverging = TRUE)))
+}
+```
+
+---
+
+## 4. Gross inflow and outflow by class
+
+```{r flux}
+fl <- merge(gross[, .(inflow = sum(value)), by = .(scenario, class = to_class)],
+            gross[, .(outflow = sum(value)), by = .(scenario, class = from_class)], by = c("scenario", "class"), all = TRUE)
+fl[is.na(inflow), inflow := 0][is.na(outflow), outflow := 0][, net := inflow - outflow]
+fb <- fl[scenario == scen_base][order(abs(net))]
+p <- plot_ly(fb, y = ~factor(class, levels = class)) %>%
+  add_bars(x = ~inflow, name = "Gross inflow", marker = list(color = "#009E73")) %>%
+  add_bars(x = ~-outflow, name = "Gross outflow", marker = list(color = "#D55E00")) %>%
+  add_markers(x = ~net, name = "Net", marker = list(color = "#000000", symbol = "diamond", size = 8))
+house(p, sprintf("%s: gross inflow, outflow and net change by class, all periods (km²)", scen_base), height = 600,
+      margin = list(l = 170, r = 30, t = 80, b = 60), barmode = "overlay",
+      xaxis = list(title = "km² (outflow negative)", tickformat = ",d"), yaxis = list(title = "", tickfont = list(size = 9)))
+```
+
+```{r flux-table}
+fw <- dcast(fl, class ~ scenario, value.var = "net")
+datatable(fw, rownames = FALSE, options = list(pageLength = 30, scrollX = TRUE, dom = "tip"),
+          caption = "Net change by class and scenario from the transition targets, all periods (km²).") %>%
+  formatRound(columns = setdiff(names(fw), "class"), digits = 0)
+```
+
+---
+
+## 5. Largest 15 transition pathways
+
+```{r top-pathways}
+tp <- gross[, .(km2 = sum(value)), by = .(scenario, from_class, to_class)]
+top <- tp[scenario == scen_base][order(-km2)][1:min(15, .N), paste(from_class, "→", to_class)]
+tp[, pathway := paste(from_class, "→", to_class)]
+tp <- tp[pathway %in% top]
+p <- plot_ly()
+for (s in names(scen_cols)) p <- p %>% add_bars(data = tp[scenario == s], y = ~factor(pathway, levels = rev(top)), x = ~km2,
+                                                 name = s, orientation = "h", marker = list(color = scen_cols[[s]]))
+house(p, sprintf("Largest 15 pathways in %s, all periods (km²)", scen_base), height = 680,
+      margin = list(l = 260, r = 30, t = 80, b = 60), barmode = "group",
+      xaxis = list(title = "km²", tickformat = ",d"), yaxis = list(title = "", tickfont = list(size = 9)))
+```
+
+---
+
+## 6. Countries
+
+```{r country-bars}
+ct <- gross[, .(km2 = sum(value)), by = .(scenario, Ns_reg)]
+ord <- ct[scenario == scen_base][order(-km2)]$Ns_reg
+p <- plot_ly()
+for (s in names(scen_cols)) p <- p %>% add_bars(data = ct[scenario == s], x = ~factor(Ns_reg, levels = ord), y = ~km2,
+                                                 name = s, marker = list(color = scen_cols[[s]]))
+house(p, "Gross transition targets by country, all periods (km²)", height = 480, barmode = "group",
+      xaxis = list(title = ""), yaxis = list(title = "km²", tickformat = ",d"))
+```
+
+```{r country-table}
+cw <- dcast(ct, Ns_reg ~ scenario, value.var = "km2", fill = 0)
+for (s in scen_pol) cw[, (paste0(s, " vs base (%)")) := fifelse(get(scen_base) > 0, (get(s) / get(scen_base) - 1) * 100, NA_real_)]
+datatable(cw, rownames = FALSE, options = list(pageLength = 30, scrollX = TRUE, dom = "tip"),
+          caption = "Gross transition targets by country and scenario, all periods (km²), and the difference from base.") %>%
+  formatRound(columns = scens, digits = 0) %>%
+  formatRound(columns = grep("vs base", names(cw), value = TRUE), digits = 1)
+```
+
+---
+
+## 7. All transitions
+
+```{r data-table}
+datatable(gross[, .(scenario, Ns_reg, period = sapply(year, period_lb), from_class, to_class, km2 = round(value, 2))],
+          filter = "top", extensions = "Buttons", rownames = FALSE,
+          options = list(pageLength = 10, dom = "Bfrtip", buttons = c("copy", "csv"), scrollX = TRUE))
+```
+
+---
+
+## 8. Audit
+
+### 8.1 Gross-transition solver (IPF) diagnostics
+
+```{r ipf}
+if (!is.null(b$ipf) && nrow(b$ipf)) {
+  ipf <- as.data.table(b$ipf)
+  ipf[, step := fifelse(grepl("harmonization", label), "Start-map harmonization", "Transition targets")]
+  knitr::kable(ipf[, .(Problems = .N, Converged = sum(converged %in% TRUE), Infeasible = sum(feasible %in% FALSE),
+                       `Mean iterations` = round(mean(iter, na.rm = TRUE), 1),
+                       `Max margin error` = format(max(margin_error, na.rm = TRUE), digits = 3, scientific = TRUE),
+                       `Max shortfall (km²)` = format(max(shortfall, na.rm = TRUE), digits = 3, scientific = TRUE)), by = step])
+} else cat("No IPF diagnostics file in the run directory.\n")
+```
+
+### 8.2 Start-map harmonization coverage
+
+```{r coverage}
+if (!is.null(b$coverage) && nrow(b$coverage)) {
+  knitr::kable(as.data.table(b$coverage)[, .(Regions = .N, `Start map (km²)` = round(sum(sm_area)), `Model (km²)` = round(sum(tg_area))),
+                                         by = .(Status = status)], format.args = list(big.mark = ","))
+} else cat("No harmonization coverage file in the run's temp directory.\n")
+if (!is.null(b$outside) && nrow(b$outside)) {
+  cat("\n\nOutside-model zones (kept unchanged as *_other land, no targets): ",
+      paste(sort(unique(as.character(b$outside[[intersect(c("Ns_reg", "region"), names(b$outside))[1]]]))), collapse = ", "), "\n")
+}
+```
+
+### 8.3 Provenance
+
+```{r provenance}
+knitr::kable(data.table(
+  Item = c("Run ID", "Model", "Run code", "cascade-core", "Prior source", "Predictor", "C.1 status / override", "Input directory",
+           "Run started", "Run finished", "Transitions file", "Report code", "Report built"),
+  Value = c(b$run_id, b$model, paste0(b$run_branch, " @ ", b$run_commit, if (b$run_dirty) " (dirty)" else ""),
+            paste0(b$engine_commit, " (matches pin: ", b$engine_pin_ok, ")"), b$prior_source, b$predictor,
+            paste0(b$c1_status, " / ", b$c1_override), b$input_dir, b$started_at, b$finished_at,
+            basename(b$sources$transitions), b$report_sha, b$build_time)))
+```

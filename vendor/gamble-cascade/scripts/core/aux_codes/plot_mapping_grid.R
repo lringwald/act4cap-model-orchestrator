@@ -6,7 +6,8 @@ library(cli)
 source("scripts/results_to_raster.R")
 
 # 1. Config
-mapping_path <- "data/aux_files/one_kmID_master_mapping_2026-05-28.rds"
+source("scripts/core/grid_mapping.R")
+mapping_path <- resolve_grid_mapping_file(spec = "")   # newest master mapping vintage by name
 template_path <- "data/aux_files/INSPIRE_Europe_buffer_1km.tif"
 output_path  <- "temp/germany_mapping_grid_1km_v2.tif"
 
@@ -14,7 +15,7 @@ output_path  <- "temp/germany_mapping_grid_1km_v2.tif"
 cli_h1("Processing Germany Mapping Grid Plot (1km)")
 
 if (!file.exists(mapping_path)) {
-  stop("Mapping RDS file not found: ", mapping_path)
+  stop("Mapping file not found: ", mapping_path)
 }
 
 if (!file.exists(template_path)) {
@@ -22,7 +23,7 @@ if (!file.exists(template_path)) {
 }
 
 message(">>> Loading mapping grid data...")
-mapping_grid <- readRDS(mapping_path)
+mapping_grid <- as.data.table(arrow::read_parquet(mapping_path))
 setDT(mapping_grid)
 
 if (!"TERRA_GLOBIOM" %in% names(mapping_grid)) {

@@ -61,7 +61,7 @@ flowchart TD
 
 ### Stage 0: Orchestration & Configuration
 * **Executable Scripts**:
-  - [`entrypoint.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/entrypoint.sh): Docker entrypoint for cluster containers; resolves `CASCADE_ENGINE_SOURCE` (`vendored`, `latest_master`, `tag:*`, `snapshot:*`), records `.resolved_provenance`, enforces fail-closed startup checks (`exit 1` on missing scripts or unknown engine sources), and invokes `R/orchestrator.R`.
+  - [`entrypoint.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/entrypoint.sh): Docker entrypoint for cluster containers; uses only the vendored gamble-cascade commit (`CASCADE_ENGINE_SOURCE=vendored`; `vendor/gamble-cascade/VENDOR_PROVENANCE.json`), places its Git LFS data files from the work drive after a sha256 check (`tools/place_lfs_data.py`, report `.lfs_placement.json`), records `.resolved_provenance`, enforces fail-closed startup checks (`exit 1` on missing scripts or unknown engine sources), and invokes `R/orchestrator.R`.
   - [`tools/check_rules.sh`](file:///g:/My%20Drive/R/act4cap-orchestrator/tools/check_rules.sh) & [`R/check_rules.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/check_rules.R): Read-only check that the `.rules-hub` checkout and `.agents/rules/` / `.claude/rules/` match the agent-rules-hub commit pinned in this repository (`--remote` also reports whether the hub's `main` is ahead; `--strict` exits 1 on drift). The pin is never moved at run time; updating it is a deliberate, committed change (data-pipelines Principle 5).
   - [`tools/gen_config.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/tools/gen_config.R): Compiles `config/knobs.json` into `docs/routine_config.schema.json`, `config/knobs.generated.sh`, and `config/config.json`, scanning `00_inputs/macro_models` and `03_outputs/downscaling` with SMB-safe directory accessibility checks (`is_accessible_dir()`).
   - [`R/orchestrator.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/orchestrator.R): Main workflow scheduler validating `RESOLUTION`, `WORK_DIR`, `BIODIVERSITY_LINK_DIR`, and per-model scenario membership before launching worker processes.
@@ -85,7 +85,7 @@ flowchart TD
   - MAGNET Specific: `MAGNET/20260319_MAGNET_AgMIP_accelerator.csv`
 * **Resolution Engine & Stage Contract**:
   - Handled by [`resolve_macro_model_vintage()`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/cascade_interface.R) and `resolve_scenarios_for_model()` in [`R/orchestrator.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/orchestrator.R).
-  - Evaluated **per model** `m`. When set to `"latest"`, parses 8-digit date stamps (`YYYYMMDD`) and filesystem modification times (`mtime`) to select the newest verified release. Explicit unknown scenarios trigger an immediate validation error rather than silently returning empty job lists.
+  - Evaluated **per model** `m`. `INPUT_FILE` is required (one file, or `model=file` pairs) and is looked up only under `WORK_DIR/INPUT_DIR`; its sha256 is recorded. The former `"latest"` auto-detection was removed on 2026-12-18. Explicit unknown scenarios trigger an immediate validation error rather than silently returning empty job lists.
 
 ---
 

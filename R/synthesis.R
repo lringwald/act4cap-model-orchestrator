@@ -53,7 +53,13 @@ resolve_git_provenance <- function(gamble_dir = NULL) {
     orchestrator_build_id       = orch_build_id,
     gamble_cascade_dir          = gamble_dir,
     gamble_cascade_provenance   = gc_prov,
-    cascade_engine_source       = Sys.getenv('CASCADE_ENGINE_SOURCE', 'live'),
+    cascade_engine_source       = Sys.getenv('CASCADE_ENGINE_SOURCE', 'vendored'),
+    # Commits of the vendored gamble-cascade and its cascade-core pin, and which large data files were placed
+    # from the work drive with a matching sha256 (entrypoint.sh, tools/place_lfs_data.py)
+    gamble_cascade_vendor       = if (!is.null(gamble_dir) && file.exists(file.path(gamble_dir, 'VENDOR_PROVENANCE.json')))
+                                    jsonlite::read_json(file.path(gamble_dir, 'VENDOR_PROVENANCE.json')) else NULL,
+    lfs_data_placement          = if (!is.null(gamble_dir) && file.exists(file.path(gamble_dir, '.lfs_placement.json')))
+                                    jsonlite::read_json(file.path(gamble_dir, '.lfs_placement.json')) else NULL,
     act4cap_biodiversity_version = bio_ver
   )
 }

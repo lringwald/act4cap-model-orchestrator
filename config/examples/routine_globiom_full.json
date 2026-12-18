@@ -1,11 +1,11 @@
 {
-  "_comment": "GLOBIOM downscaling and full environmental post-modelling suite",
+  "_comment": "GLOBIOM downscaling and full environmental post-modelling suite | SWAT+ off until its redesign (outputs were a basin mean copied to every cell; 2026-12-18 review)",
   "TASK": "all",
   "MACRO_MODEL": "globiom",
   "SCENARIO": "base",
-  "RUN_SWAT": "1",
+  "RUN_SWAT": "0",
   "RUN_BIODIVERSITY": "1",
-  "YEARS": "all",
+  "YEARS": "2020,2030,2040,2050",
   "RESOLUTION": "10km",
   "NCORES": "4",
   "TRIAL": "0",
@@ -13,7 +13,6 @@
   "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
   "OUTPUT_DIR": "03_outputs",
   "INPUT_DIR": "00_inputs/macro_models",
-  "CASCADING_GAMBLE_DIR": "/app/gamble-cascade",
   "BIODIVERSITY_LINK_DIR": "vendor/ACT4CAPbiodiversity",
-  "MACRO_OUTPUT": "20261130_GLOBIOM_generic_output_383.csv"
+  "INPUT_FILE": "20261210_act4cap_agmip_merge.csv"
 }

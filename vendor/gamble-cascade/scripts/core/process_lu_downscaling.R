@@ -280,17 +280,23 @@ load_priors_and_restrictions <- function(cfg, downscale_resolution) {
   prior_parts <- Filter(Negate(is.null), prior_parts)
   priors <- if (length(prior_parts) > 0) rbindlist(prior_parts, use.names = TRUE, fill = TRUE) else NULL
 
-  # --- Exogenous priors (file-pattern based) ---
+  # --- Exogenous priors (cfg$exogenous_prior_intermediates_res) ---
+  # Resolved by name (save_intermediate()/read_intermediate()), never by globbing the temp folder. Every listed prior
+  # is required: a missing one stops the run. Was (until 2026-12-03): a file pattern that never matched the names
+  # process_exogenous_priors.R wrote, so no exogenous prior reached the solver.
   exo_priors_all <- NULL
-  exo_files <- list.files(paths$temp,
-    pattern = paste0("^exogenous_priors_.*_", run_basename, "_\\d{8}\\.(rds|qs)$"),
-    full.names = TRUE)
-  if (length(exo_files) > 0) {
-    cli_alert_info(sprintf("Loading %d exogenous prior datasets...", length(exo_files)))
-    exo <- rbindlist(lapply(exo_files, function(f)
-      if (grepl("\\.qs$", f)) qs2::qs_read(f) else readRDS(f)),
-      use.names = TRUE, fill = TRUE)
+  exo_names <- cfg$exogenous_prior_intermediates_res
+  if (length(exo_names)) {
+    exo <- rbindlist(lapply(exo_names, function(nm) {
+      d <- tryCatch(as.data.table(read_intermediate(nm, downscale_resolution)),
+                    error = function(e) stop(sprintf("exogenous prior '%s' (cfg$exogenous_prior_intermediates_res) not found for this run: %s",
+                                                     nm, conditionMessage(e)), call. = FALSE))
+      cli_alert_info(sprintf("Exogenous prior %s: %d rows, to-classes %s", nm, nrow(d), paste(unique(d$to_class), collapse = ", ")))
+      d
+    }), use.names = TRUE, fill = TRUE)
     exo_priors_all <- apply_composite_scenario(exo, cfg, default_scen)
+  } else {
+    cli_alert_info("No exogenous priors configured (cfg$exogenous_prior_intermediates_res).")
   }
 
   # --- Restrictions ---
@@ -424,8 +430,32 @@ prepare_luc_downscaling_inputs <- function(cfg, mappings, mapping_grid_path, cou
   mapping_grid <- adapt_mapping_grid(cfg, mappings, mapping_grid_path, countries_to_run, country_filter, downscale_resolution)
   targets_result <- adapt_targets(cfg, files)
   priors_bundle <- load_priors_and_restrictions(cfg, downscale_resolution)
-  covariates_bundle <- load_covariates_and_betas(downscale_resolution)
   start_map <- adapt_start_map(cfg, downscale_resolution)
+  # MNL prior source. "gamble_predictor": the prediction object is applied inside the solver through a
+  # transition_utility_adapter; no xmat/betas are read (load_covariates_and_betas() would otherwise pick up
+  # high_res_xmat/high_res_betas of an earlier run through intermediate reuse).
+  predict_model <- NULL
+  if (identical(cfg$prior_source, "gamble_predictor")) {
+    if (!exists("prepare_gamble_predictor_prior", mode = "function"))
+      source(file.path("scripts", "gamble_core", "gamble_predictor_integration.R"))
+    if (!exists("resolve_grid_mapping_file", mode = "function")) source(file.path("scripts", "core", "grid_mapping.R"))
+    tg <- targets_result$targets
+    # Classes the solver can meet: start-map classes of regions with targets only. Regions without targets
+    # (outside-model zones, e.g. MAGNET CYP/GBR/GRC/MLT kept as `*_other` land) are never solved, so their
+    # classes need no class-map entry (2026-12-14: MAGNET stopped on ONV_other ... CRP|ARA there).
+    if (!"Ns_reg" %in% names(tg)) stop("gamble_predictor: the targets have no Ns_reg column")
+    sm_cls <- unique(start_map[Ns_reg %in% unique(tg$Ns_reg), from_class])
+    gp <- prepare_gamble_predictor_prior(cfg$gamble_predictor, start_map[, .(area_km2 = sum(value)), by = .(ns, Ns_reg)],
+                                         unique(c(sm_cls, tg$from_class, tg$to_class)),
+                                         resolve_grid_mapping_file(cfg$grid_mapping_file),
+                                         target_regions = if ("Ns_reg" %in% names(tg)) unique(as.character(tg$Ns_reg)) else NULL)
+    if (exists("record_run_manifest", mode = "function")) record_run_manifest("pixel_prior_models", gp$provenance)
+    predict_model <- gp$adapter
+    covariates_bundle <- list(xmat_full = NULL, xmat_proj_full = NULL, betas_full = NULL)
+    rm(gp, tg)
+  } else {
+    covariates_bundle <- load_covariates_and_betas(downscale_resolution)
+  }
   region_col <- if (!is.null(cfg$region_col)) cfg$region_col else "Ns_reg"
   country_col <- if (!is.null(cfg$country_col)) cfg$country_col else "Ns_reg"
 
@@ -443,6 +473,7 @@ prepare_luc_downscaling_inputs <- function(cfg, mappings, mapping_grid_path, cou
     xmat_full = covariates_bundle$xmat_full,
     xmat_proj_full = covariates_bundle$xmat_proj_full,
     betas_full = covariates_bundle$betas_full,
+    predict_model = predict_model,
     region_col = region_col,
     country_col = country_col,
     scen_col = targets_result$scen_col,
@@ -524,6 +555,7 @@ run_luc_optimization <- function() {
     xmat_full = inputs$xmat_full,
     xmat_proj_full = inputs$xmat_proj_full,
     betas_full = inputs$betas_full,
+    predict_model = inputs$predict_model,
     exo_priors_all = inputs$exo_priors_all,
     region_cols = inputs$region_col,
     scen_cols = inputs$scen_col,
@@ -536,7 +568,9 @@ run_luc_optimization <- function() {
     country_filter = country_filter,
     countries_to_run = countries_to_run,
     calc_prior_impact_metric = if (!is.null(current_model_cfg$calc_prior_impact_metric)) current_model_cfg$calc_prior_impact_metric else FALSE,
-    base_year = if (!is.null(current_model_cfg$base_year)) current_model_cfg$base_year else 2000
+    base_year = if (!is.null(current_model_cfg$base_year)) current_model_cfg$base_year else 2000,
+    seed = if (!is.null(current_model_cfg$downscale_seed)) current_model_cfg$downscale_seed else 1L,
+    exo_prior_weight = if (!is.null(current_model_cfg$exo_prior_weight)) current_model_cfg$exo_prior_weight else 0.5
   )
   
   # Convert staged CSVs to compressed Parquet if requested
@@ -554,8 +588,33 @@ run_luc_optimization <- function() {
   }
   
   run_restriction_compliance_check(restrictions_for_check, files, inputs$scen_col)
+  write_predictor_adapter_log(inputs$predict_model, files)
 
   cli_alert_success("Optimization chunk completed and flushed to disk.")
+}
+
+#' Per region and period: units with a model utility vs. neutral units, and which split rule (unit, group,
+#' domain composition) mapped each multi-member state class onto the predictor's lag classes.
+write_predictor_adapter_log <- function(adapter, files) {
+  if (is.null(adapter) || is.null(adapter$env)) return(invisible(NULL))
+  out_dir <- dirname(files$lu_output)
+  # <prefix>_predictor_<scenario>_*.csv: NOT <prefix>_lu_<scenario>_*, which the output globs of the post-processing
+  # (core_orchestrator.R, categorize_and_generate_indicator_tiffs.R) read as land-use tables of a scenario
+  # "<scenario>_predictor_..." (job 23277 stopped on it)
+  base <- sub("_lu_", "_predictor_", sub("[.](csv|parquet)$", "", basename(files$lu_output)), fixed = TRUE)
+  lg <- rbindlist(adapter$env$log)
+  sp <- if (!is.null(adapter$env$split_rules)) adapter$env$split_rules else data.table()
+  fwrite(lg, file.path(out_dir, paste0(base, "_units.csv")))
+  fwrite(sp, file.path(out_dir, paste0(base, "_split_rules.csv")))
+  ll <- rbindlist(adapter$env$lag_log)
+  fwrite(ll, file.path(out_dir, paste0(base, "_stlag_rules.csv")))
+  if (exists("record_run_manifest", mode = "function"))
+    record_run_manifest("pixel_prior_models_applied", list(
+      calls = nrow(lg), unit_periods = sum(lg$units), predicted = sum(lg$predicted), neutral = sum(lg$neutral),
+      uncertainty = adapter$info[c("mode", "draw")], stlag_partial = adapter$info$stlag_partial,
+      stlag_unit_periods = if (nrow(ll)) as.list(ll[, .(units = sum(units)), by = rule][, setNames(units, rule)]) else list()))
+  cli_alert_info("Predictor: {sum(lg$predicted)} of {sum(lg$units)} unit-periods with a model utility, {sum(lg$neutral)} neutral (log: {basename(out_dir)}).")
+  invisible(lg)
 }
 
 #' Post-solve gate: no restricted transition may exceed its cap (spatial rulebook,

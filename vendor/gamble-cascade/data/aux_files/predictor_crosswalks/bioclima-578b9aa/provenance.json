@@ -1,0 +1,104 @@
+{
+  "built": "2026-12-03 22:35:55 CET",
+  "builder": "scripts/gamble_core/build_predictor_crosswalks_legend.R",
+  "code_commit": "0a4a18616a359b42cefa636cae04458ed272ae50",
+  "code_dirty": true,
+  "legend_col": "BIOCLIMA3_CAPRI",
+  "inputs": {
+    "predictor": {
+      "path": "pipelines/BIOCLIMA3_CAPRI/predictor/bioclima-578b9aa/gamble_predictor.rds",
+      "sha256": "4d4548c2ba841758cfef8e6b9355692828a5912235527a06d3646085c53f5c8a"
+    },
+    "design": {
+      "path": "../gamble-core/output/designs/gprod-designs-2026-11-27b/pixel_model_inputs_BIOCLIMA3_CAPRI.rds",
+      "sha256": "26213aecb5794c2e405b99bbcc573f4e21ea55edc119f8bef29ae15975b7f31c"
+    },
+    "thematic_mapping": {
+      "path": "G:/My Drive/R/cascadinggamble-core/data/aux_files/LUM_thematic_mapping_2026-12-03e.csv",
+      "sha256": "4c5cd3071e9a0c8d4ecbde1f31819f04eacea465d42ba7f76079350204db94c4"
+    },
+    "start_map": {
+      "path": "C:/Users/ringwald/AppData/Local/Temp/claude/s/899135221295/scratchpad/harm_test3/processed_ds_start_map.qs",
+      "sha256": "d2a1c34f105a1b62b393db6e92d13fb14e770aae0e299e911dd136a5ea7a11bc"
+    },
+    "targets": {
+      "path": "C:/Users/ringwald/AppData/Local/Temp/claude/s/899135221295/scratchpad/harm_test3/LUC_targets_full.qs",
+      "sha256": "b387fe0dc180eb528867fa11b656ab154967529951cfe42441b261e5df346b20"
+    },
+    "class_map_overrides": {
+      "path": "data/aux_files/predictor_crosswalks/bioclima-578b9aa_class_map_overrides.csv",
+      "sha256": "7a589dce239a1f2af200fb2207282127f2af7550e10e5af990fefa581c81967e",
+      "rules": 1
+    },
+    "input_space": {
+      "dir": "data/aux_files/predictor_crosswalks/input_space_BIOCLIMA3_CAPRI_5km_by_CAPRI_NUTS_bioclima-578b9aa_4d4548c2",
+      "sha256": "5bd500de301d8d11d618fa93c615c54db9f85d3d91424c005839703d35a23e3a"
+    }
+  },
+  "legend_vs_fit": {
+    "same_as_fit": false,
+    "fit_legend_sha256": "d7133c6c91806bddd4d0374bceceadb5733fda00624b786d95c2a34eb4dfb5c3",
+    "fit_legend": "G:/My Drive/R/cascadinggamble-core/data/aux_files/LUM_thematic_mapping_2026-11-26.csv",
+    "codes_differing": 4,
+    "differences": [
+      {
+        "LUM_Code": 16,
+        "fit": "Grassland_3_medium",
+        "LUM_label": "High density managed pasture system",
+        "run": "Grassland_4_high"
+      },
+      {
+        "LUM_Code": 18,
+        "fit": "Grassland_4_high",
+        "LUM_label": "Low density managed pasture system",
+        "run": "Grassland_3_medium"
+      },
+      {
+        "LUM_Code": 20,
+        "fit": "Grassland_3_medium",
+        "LUM_label": "High density managed grassland",
+        "run": "Grassland_4_high"
+      },
+      {
+        "LUM_Code": 22,
+        "fit": "Grassland_2_low",
+        "LUM_label": "Low density managed grassland",
+        "run": "Grassland_3_medium"
+      }
+    ]
+  },
+  "no_choice_fold_check": {
+    "units": 64280,
+    "cor": 0.822288391701717,
+    "mean_static_share": 0.025399253688018,
+    "mean_no_choice_share": 0.0375035710991031,
+    "note": "static shares are the lag-year (X_full) state, no_choice the outcome-year share: close, not identical"
+  },
+  "fitted_classes_absent_from_run": [],
+  "groups": {
+    "col": "CAPRI_NUTS",
+    "sliced": true,
+    "fitted_levels": ["PT", "ES", "IR", "UK", "FR", "BL", "NL", "DE", "IT", "DK", "AT", "SE", "CZ", "HR", "SI", "PL", "FI", "HU", "SK", "LV", "LT", "EE", "RO", "EL", "BG"],
+    "regions": 243,
+    "regions_in_fit": 229,
+    "countries_in_run": ["AL", "AT", "BA", "BG", "BL", "CH", "CS", "CY", "CZ", "DE", "DK", "EE", "EL", "ES", "FI", "FR", "GI", "HR", "HU", "IR", "IT", "LT", "LV", "MK", "MO", "MT", "NL", "NO", "PL", "PT", "RO", "SE", "SI", "SK", "TR", "UK"],
+    "countries_in_fit_and_run": ["AT", "BG", "BL", "CZ", "DE", "DK", "EE", "EL", "ES", "FI", "FR", "HR", "HU", "IR", "IT", "LT", "LV", "NL", "PL", "PT", "RO", "SE", "SI", "SK", "UK"],
+    "fitted_countries_not_in_run": [],
+    "run_countries_not_in_fit": ["AL", "BA", "CH", "CS", "CY", "GI", "MK", "MO", "MT", "NO", "TR"],
+    "input_space_check": {
+      "units": 198814,
+      "units_without_input_space": 0,
+      "units_group_mismatch": 0,
+      "regions_with_mismatch": []
+    }
+  },
+  "counts": {
+    "classes": 24,
+    "by_method": {
+      "legend": 17,
+      "outside_model": 3,
+      "fit_no_choice": 3,
+      "override": 1
+    }
+  }
+}

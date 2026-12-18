@@ -126,12 +126,19 @@ record_run_manifest <- function(key, value) {
   invisible(value)
 }
 
-.write_run_manifest <- function(m = get(".RUN_MANIFEST", envir = .GlobalEnv)) {
-  if (!exists("output_prefix", envir = .GlobalEnv) || !exists("paths", envir = .GlobalEnv)) return(invisible(NULL))
+# Path of a run document <output_prefix><suffix> in the run's output directory; NULL while that directory is not set up
+.run_doc_path <- function(suffix) {
+  if (!exists("output_prefix", envir = .GlobalEnv) || !exists("paths", envir = .GlobalEnv)) return(NULL)
   out_dir <- get("paths", envir = .GlobalEnv)$output_dir
   prefix <- get("output_prefix", envir = .GlobalEnv)
-  if (is.null(out_dir) || !dir.exists(out_dir) || basename(out_dir) != prefix) return(invisible(NULL))
-  f <- file.path(out_dir, paste0(prefix, "_run_manifest.json"))
+  if (is.null(out_dir) || !dir.exists(out_dir) ||
+      (basename(out_dir) != prefix && !identical(basename(out_dir), "gamble-cascade") && !isTRUE(get0(".OUTPUT_DIR_READY", envir = .GlobalEnv)))) return(NULL)
+  file.path(out_dir, paste0(prefix, suffix))
+}
+
+.write_run_manifest <- function(m = get(".RUN_MANIFEST", envir = .GlobalEnv)) {
+  f <- .run_doc_path("_run_manifest.json")
+  if (is.null(f)) return(invisible(NULL))
   tmp <- paste0(f, ".tmp")
   ok <- tryCatch({
     if (requireNamespace("jsonlite", quietly = TRUE)) {
@@ -141,6 +148,53 @@ record_run_manifest <- function(key, value) {
     }
     file.rename(tmp, f)
   }, error = function(e) FALSE)
+  invisible(ok)
+}
+
+# -----------------------------------------------------------------------------
+# Run notes: <output_prefix>_run_notes.md
+# -----------------------------------------------------------------------------
+# One readable document per run with every case a reader of the outputs needs to know about:
+# deviations from the model, data adjustments, zones handled differently (data-pipelines Principles 2, 9).
+# Each note is also logged with message() and kept in the run manifest ("run_notes"). Before the run's
+# output directory exists, notes are kept in memory and written with the next note once it does.
+
+#' Record a run note: stage, topic, text, and optionally a table of the affected units
+record_run_note <- function(stage, topic, text, table = NULL, level = c("info", "warning")) {
+  level <- match.arg(level)
+  n <- list(time = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), stage = stage, topic = topic, level = level, text = text,
+            table = if (!is.null(table) && NROW(table)) as.data.frame(table) else NULL)
+  notes <- get0(".RUN_NOTES", envir = .GlobalEnv, ifnotfound = list())
+  notes[[length(notes) + 1L]] <- n
+  assign(".RUN_NOTES", notes, envir = .GlobalEnv)
+  message(sprintf(">>> [run note | %s | %s] %s", stage, topic, text))
+  record_run_manifest("run_notes", notes)
+  .write_run_notes(notes)
+  invisible(n)
+}
+
+.md_table <- function(df) {
+  fmt <- function(v) if (is.numeric(v)) ifelse(is.na(v), "NA", trimws(formatC(signif(v, 4), format = "fg", digits = 4, big.mark = ","))) else as.character(v)
+  cells <- vapply(df, fmt, character(nrow(df)))
+  if (is.null(dim(cells))) cells <- matrix(cells, nrow = nrow(df))
+  c(paste0("| ", paste(names(df), collapse = " | "), " |"),
+    paste0("|", paste(rep(" :--- ", ncol(df)), collapse = "|"), "|"),
+    apply(cells, 1, function(r) paste0("| ", paste(r, collapse = " | "), " |")))
+}
+
+.write_run_notes <- function(notes = get0(".RUN_NOTES", envir = .GlobalEnv, ifnotfound = list())) {
+  f <- .run_doc_path("_run_notes.md")
+  if (is.null(f)) return(invisible(NULL))
+  lines <- c(sprintf("# Run notes: %s", get("output_prefix", envir = .GlobalEnv)), "",
+             "Cases handled during this run that a reader of the outputs needs to know about. Machine-readable copy: run manifest, key `run_notes`.", "")
+  for (i in seq_along(notes)) {
+    n <- notes[[i]]
+    lines <- c(lines, sprintf("## %d. %s: %s%s", i, n$stage, n$topic, if (n$level == "warning") " (warning)" else ""), "",
+               sprintf("*%s*", n$time), "", n$text, "")
+    if (!is.null(n$table)) lines <- c(lines, .md_table(n$table), "")
+  }
+  tmp <- paste0(f, ".tmp")
+  ok <- tryCatch({ writeLines(lines, tmp, useBytes = TRUE); file.rename(tmp, f) }, error = function(e) FALSE)
   invisible(ok)
 }
 
@@ -168,6 +222,8 @@ init_run_manifest <- function(run_date_source = NA_character_) {
   record_run_manifest("gamble_core_home", c(list(path = gamble_home, exists = dir.exists(gamble_home)), .run_git_info(gamble_home)))
   record_run_manifest("environment", as.list(ev[!is.na(ev)]))
   record_run_manifest("paths", g("paths"))
+  # Where the output root and intermediates came from (AgMIP: config.R .agmip_output_root), so a run shows its location was declared
+  if (!is.null(cfg$dir_source)) record_run_manifest("output_location", c(list(output_dir = cfg$output_dir, temp_dir = cfg$temp_dir), cfg$dir_source))
   record_run_manifest("config_hash", if (!is.null(cfg) && requireNamespace("digest", quietly = TRUE)) digest::digest(cfg) else NA_character_)
   invisible(get(".RUN_MANIFEST", envir = .GlobalEnv))
 }

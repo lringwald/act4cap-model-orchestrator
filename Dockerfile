@@ -30,14 +30,19 @@ RUN if [ -d "/app/vendor/ACT4CAPbiodiversity" ]; then \
       echo "ERROR: /app/vendor/ACT4CAPbiodiversity missing" >&2 && exit 1; \
     fi
 
-# Install vendored cascade-core engine natively
-RUN if [ -d "/app/vendor/gamble-cascade/external/cascade-core" ]; then \
-      R CMD INSTALL /app/vendor/gamble-cascade/external/cascade-core; \
-    elif [ -d "/app/vendor/cascade-core" ]; then \
-      R CMD INSTALL /app/vendor/cascade-core; \
-    else \
-      echo "ERROR: vendored cascade-core missing" >&2 && exit 1; \
-    fi
+# Install the vendored cascade-core engine: the submodule pin of the vendored gamble-cascade commit
+# (vendor/gamble-cascade/VENDOR_PROVENANCE.json); there is no other copy.
+# The commit is written into the installed DESCRIPTION (RemoteSha) of a build copy, so the run can check and record it
+# (R/cascade_interface.R); the vendored files stay byte-identical to upstream.
+RUN set -e; \
+    SRC=/app/vendor/gamble-cascade/external/cascade-core; \
+    [ -f "$SRC/DESCRIPTION" ] || { echo "ERROR: vendored cascade-core missing" >&2; exit 1; }; \
+    SHA="$(python3 -c 'import json;print(json.load(open("/app/vendor/gamble-cascade/VENDOR_PROVENANCE.json"))["cascade_core_commit"])')"; \
+    rm -rf /tmp/cascade-core-build && cp -a "$SRC" /tmp/cascade-core-build; \
+    printf 'RemoteType: git\nRemoteUrl: https://github.com/lringwald/cascade-core\nRemoteSha: %s\n' "$SHA" >> /tmp/cascade-core-build/DESCRIPTION; \
+    R CMD INSTALL /tmp/cascade-core-build; \
+    rm -rf /tmp/cascade-core-build; \
+    Rscript -e "stopifnot(identical(utils::packageDescription('cascadecore')\$RemoteSha, '$SHA'))"
 
 # Verify vendored SWAT+ Python toolkit and Wine runtime for Windows SWAT+ binary
 RUN if [ ! -f "/app/vendor/act4cap-swatplus/0_run_pipeline.py" ]; then \

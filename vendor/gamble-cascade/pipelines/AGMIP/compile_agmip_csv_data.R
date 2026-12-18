@@ -94,8 +94,74 @@ region_map[, agmip_code := tolower(agmip_code)]
 dt <- merge(dt, region_map[, .(agmip_code, country, Ns_reg, is_eu_scope)],
             by.x = "region", by.y = "agmip_code", all.x = TRUE)
 
-# Align Ns_reg with GLOB_country names (e.g. Germany, France, Austria) used by the mapping grid
-dt[, Ns_reg := country]
+# Ns_reg = ISO3C from agmip_region_mapping.csv (user decision 2026-11-30; it was overwritten with the
+# GLOB_country NAME here, which no longer matched the ISO3C-keyed start map and GAMBLE fits).
+#
+# BELGIUM + LUXEMBOURG (user decision 2026-12-11). CAPRI/IMAGE/MAGNET report them only as one region blx
+# and run on BLX (config.R region_recode: the Belgian and Luxembourg grid cells merged). GLOBIOM reports
+# bel + lux and keeps BEL and LUX (no recode).
+#   On BLX, per model x variable x item x scenario x year x unit: the blx row where it exists, otherwise
+#   bel + lux summed -- for ADDITIVE quantities only (stocks and per-time flows: no "/" or "%" in the unit,
+#   or a "/yr" / "/year" unit such as m3/yr); a ratio (t/ha, USD/t, m3/ha, %) without a blx row is taken
+#   from bel, which carries ~92% of the area, else lux.
+#   Without the recode, a blx row is the aggregate of country rows that bel and/or lux report for the same
+#   key, so it is dropped and the country rows are used. Checked on the 20260916 merge (GLOBIOM): forest
+#   areas and wood flows (m3/yr) equal bel + lux to 1e-6; fyld (m3/ha) is a ratio; emis/eco2 (MtCO2e)
+#   differ from bel + lux -- additive blx rows that differ are dropped with a warning naming them. A blx
+#   row with NO bel/lux counterpart cannot be placed on BEL/LUX and stops the run.
+.blx_codes <- c("bel", "lux", "blx")
+.is_additive_unit <- function(u) !grepl("/|%", u) | grepl("/(yr|year)$", tolower(trimws(u)))
+if (is.null(current_model_cfg$region_recode) && any(dt$region == "blx")) {
+  .key <- setdiff(names(dt), c("region", "country", "Ns_reg", "is_eu_scope", "value"))
+  .bx  <- dt[region == "blx", c(.key, "value"), with = FALSE]
+  .bl  <- dt[region %in% c("bel", "lux"), .(sum_bl = sum(value, na.rm = TRUE)), by = .key]
+  .cmp <- merge(.bx, .bl, by = .key, all.x = TRUE)
+  if (anyNA(.cmp$sum_bl)) {
+    .bad <- .cmp[is.na(sum_bl)]
+    stop(sprintf(paste0("[AgMIP] %s reports %d blx row(s) with no bel/lux row for the same key (variables: %s). ",
+                        "This model keeps BEL and LUX separate (no region_recode in config.R), so they cannot be placed."),
+                 toupper(agmip_model_name), nrow(.bad), paste(sort(unique(.bad$variable)), collapse = ", ")),
+         call. = FALSE)
+  }
+  .cmp[, differs := .is_additive_unit(unit) & abs(value - sum_bl) > 1e-6 * pmax(1, abs(value))]
+  if (any(.cmp$differs)) {
+    warning(sprintf(paste0("[AgMIP] %s: %d additive blx row(s) differ from bel + lux (variables: %s); ",
+                           "dropped, the bel/lux rows are used."),
+                    toupper(agmip_model_name), sum(.cmp$differs),
+                    paste(sort(unique(.cmp[differs == TRUE, variable])), collapse = ", ")), call. = FALSE)
+  }
+  message(sprintf(paste0(">>> [AgMIP] BEL/LUX kept separate: %d blx row(s) dropped (%d additive equal to bel + lux, ",
+                         "%d ratio, %d differing -- see warning)."),
+                  nrow(.cmp), .cmp[.is_additive_unit(unit) & !differs, .N], .cmp[!.is_additive_unit(unit), .N],
+                  sum(.cmp$differs)))
+  dt <- dt[region != "blx"]
+  rm(.key, .bx, .bl, .cmp)
+}
+if (!is.null(current_model_cfg$region_recode) && any(dt$region %in% .blx_codes)) {
+  .bl  <- dt[region %in% .blx_codes]
+  .key <- setdiff(names(.bl), c("region", "country", "Ns_reg", "is_eu_scope", "value"))
+  .has <- unique(.bl[region == "blx", .key, with = FALSE])
+  .sub <- .bl[region %in% c("bel", "lux")][!.has, on = .key]            # keys with no blx row
+  # Some raw files repeat a key with DIFFERENT values (GLOBIOM 'area': two area concepts under one code, in
+  # every region). Keep that structure: pair the k-th repeat of bel with the k-th of lux, as every other
+  # country keeps its repeats as separate rows.
+  .sub[, .dup := seq_len(.N), by = c(.key, "region")]
+  .sub[, .additive := .is_additive_unit(unit)]
+  .add <- .sub[.additive == TRUE, .(value = sum(value, na.rm = TRUE), n_parts = uniqueN(region)), by = c(.key, ".dup")]
+  .rat <- .sub[.additive == FALSE][order(region != "bel")][, .SD[region == region[1]], by = .key][
+    , c(.key, ".dup", "value"), with = FALSE]                           # bel where present, else lux
+  .add[, .dup := NULL]; .rat[, .dup := NULL]
+  if (nrow(.add) && any(.add$n_parts < 2))
+    message(">>> [AgMIP] BLX: ", uniqueN(.add[n_parts < 2, paste(model, variable)]),
+            " model x variable(s) report only one of bel/lux (e.g. CLUMondo: bel only) -- BLX holds that part alone.")
+  .add[, n_parts := NULL]
+  .new <- rbindlist(list(.bl[region == "blx", c(.key, "value"), with = FALSE], .add, .rat), use.names = TRUE)
+  .new[, `:=`(region = "blx", country = "Belgium-Luxembourg", Ns_reg = "BLX", is_eu_scope = TRUE)]
+  dt <- rbindlist(list(dt[!region %in% .blx_codes], .new), use.names = TRUE, fill = TRUE)
+  message(sprintf(">>> [AgMIP] BLX: %d blx rows kept, %d built from bel + lux, %d ratio rows from bel (else lux).",
+                  .bl[region == "blx", .N], nrow(.add), nrow(.rat)))
+  rm(.bl, .key, .has, .sub, .add, .rat, .new)
+}
 
 # Filter to EU-scope regions only
 n_before <- nrow(dt)
@@ -120,9 +186,26 @@ if (exists("scen_filter") && !is.null(scen_filter)) {
           paste(unique(dt$scenario), collapse = ", "), ").")
 }
 
+# Downscale from the base year on (user decision 2026-12-12): years before it are the model's calibration
+# dynamics (e.g. GLOBIOM 2000-2020), already contained in its base-year values
+pre_base <- sort(unique(as.integer(dt$year[as.integer(dt$year) < current_model_cfg$base_year])))
+if (length(pre_base)) {
+  dt <- dt[as.integer(year) >= current_model_cfg$base_year]
+  message(sprintf(">>> [AgMIP] Years before the base year %d dropped (calibration period, not downscaled): %s.",
+                  current_model_cfg$base_year, paste(pre_base, collapse = ", ")))
+}
+if (!current_model_cfg$base_year %in% as.integer(dt$year)) {
+  stop(sprintf("[AgMIP] The input has no data for the base year %d.", current_model_cfg$base_year), call. = FALSE)
+}
+
 # Apply year filter if set
 if (exists("year_filter") && !is.null(year_filter)) {
   base_year <- current_model_cfg$base_year
+  yf_missing <- setdiff(as.integer(year_filter), as.integer(unique(dt$year)))
+  if (length(yf_missing)) {
+    stop(sprintf("[AgMIP] year_filter asks for years the input does not have: %s (input years: %s)",
+                 paste(yf_missing, collapse = ", "), paste(sort(unique(as.integer(dt$year))), collapse = ", ")), call. = FALSE)
+  }
   dt <- dt[year %in% unique(c(base_year, year_filter))]
   message(">>> [AgMIP] Applied year_filter: ", nrow(dt), " rows remaining.")
 }
@@ -218,13 +301,21 @@ if ("image" %in% dt$model) {
   dt[model == "image" & variable == "land" & item == "ecp", item := "crp|ara"]
 }
 
-# Floor ONV at 0 in case of raw reporting boundary deviations (counted and logged)
-neg_onv <- dt[variable == "land" & item == "onv" & value < 0]
-if (nrow(neg_onv) > 0) {
-  warning(sprintf(">>> [AgMIP] Set %d negative ONV value(s) to 0 (total %.3f km2): %s",
-                  nrow(neg_onv), -sum(neg_onv$value) * area_conv_factor,
-                  paste(unique(paste(neg_onv$model, neg_onv$Ns_reg, neg_onv$scenario, neg_onv$year)), collapse = "; ")))
-  dt[variable == "land" & item == "onv" & value < 0, value := 0]
+# Negative land and crop areas are set to 0 before harmonization (user decision 2026-12-11). They are
+# input errors of the macro model (e.g. GLOBIOM 20261130: ONV in GRC 2000-2020 and MEN 2040-2050, GRS in
+# CYP and MLT): the inputs are not corrected otherwise. Every value is logged and saved as a run
+# intermediate so the failures can be reported back to the modelling teams.
+neg_area <- dt[variable %in% c("land", "area") & value < 0]
+if (nrow(neg_area) > 0) {
+  neg_sum <- neg_area[, .(rows = .N, n_scen = uniqueN(scenario), years = paste(sort(unique(year)), collapse = " "),
+                          min_km2 = min(value) * area_conv_factor, total_km2 = sum(value) * area_conv_factor),
+                      by = .(model, variable, Ns_reg, item)]
+  warning(sprintf(">>> [AgMIP] Set %d negative land/area value(s) to 0 (total %.3f km2): %s",
+                  nrow(neg_area), -sum(neg_area$value) * area_conv_factor,
+                  paste(sprintf("%s %s %s:%s (%s; min %.1f km2)", neg_sum$model, neg_sum$Ns_reg, neg_sum$variable,
+                                neg_sum$item, neg_sum$years, neg_sum$min_km2), collapse = "; ")), call. = FALSE)
+  if (exists("save_intermediate")) save_intermediate(neg_area, "negative_area_values_set_to_zero")
+  dt[variable %in% c("land", "area") & value < 0, value := 0]
 }
 
 # Land legend rules (BUI/OLD/ONV/NLD): see agmip_land_legend.R
@@ -256,10 +347,29 @@ dt_land <- dt_land[is_aggregate == FALSE | is.na(is_aggregate)]
 dt_land[, area_km2 := value * area_conv_factor]
 
 # ---------------------------------------------------------------
-# 4.2 BUI / OLD: from the model if reported, otherwise held at start-map area
+# 4.2 Class sources (agmip_class_sources.csv, user decision 2026-12-11): the models give cropland,
+#     grassland and forest; BUI, OLD and primary forest come from the start map; ONV is the start-map
+#     total minus all other classes (fit_targets_to_start_map below).
 # ---------------------------------------------------------------
 dt_land <- dt_land[!item %in% c("nld", "ecp")]
 dt_land[, year := as.integer(year)]
+class_sources <- read_class_sources()
+
+# The model's own natural land, kept only as a cross-check for the ONV ledger
+model_natural <- dt[variable == "land" & ((model_lower == "globiom" & item %in% c("onv", "nld")) |
+                                          (model_lower == "capri" & item %in% c("onv", "bui", "old"))),
+                    .(natural_km2 = sum(value, na.rm = TRUE) * area_conv_factor),
+                    by = .(model, Ns_reg, scenario, year = as.integer(year))]
+
+# Model-reported BUI / OLD / ONV are not targets: BUI and OLD come from the start map, ONV is the remainder
+not_used <- dt_land[item %in% c("bui", "old", "onv"), .(area_km2 = sum(area_km2, na.rm = TRUE), n_regions = uniqueN(Ns_reg)), by = .(model, item)]
+for (i in seq_len(nrow(not_used))) {
+  message(sprintf(">>> [AgMIP] %s land:%s not used (%s): %.1f km2 summed over scenarios and years, %d regions.",
+                  toupper(not_used$model[i]), not_used$item[i],
+                  if (not_used$item[i] == "onv") "ONV is the start-map remainder" else "held at the start map",
+                  not_used$area_km2[i], not_used$n_regions[i]))
+}
+dt_land <- dt_land[!item %in% c("bui", "old", "onv")]
 
 # Start-map BUI/OLD per region, written by compile_agmip_start_map.R in this run (raw 1 km LUM map
 # closest to this model's base year). The start map therefore runs before this script (config.R step1_scripts).
@@ -271,8 +381,18 @@ nb[, key := toupper(Ns_reg)]
 nb <- merge(nb, reg_case, by = "key", all.x = TRUE)
 nb[!is.na(Ns_reg_tgt), Ns_reg := Ns_reg_tgt]
 nb[, c("key", "Ns_reg_tgt") := NULL]
+# A model region without start-map cells cannot be downscaled: drop it from all targets (logged, with its area)
+off_map <- setdiff(unique(toupper(dt$Ns_reg)), toupper(nb$Ns_reg))
+if (length(off_map)) {
+  off_area <- dt_land[toupper(Ns_reg) %in% off_map, .(km2 = sum(area_km2, na.rm = TRUE) / uniqueN(paste(scenario, year))), by = Ns_reg]
+  message(sprintf(">>> [AgMIP] Region(s) outside the start map, not downscaled: %s (model land per scenario-year: %s km2).",
+                  paste(off_map, collapse = ", "), paste(sprintf("%s %.0f", off_area$Ns_reg, off_area$km2), collapse = "; ")))
+  dt <- dt[!toupper(Ns_reg) %in% off_map]
+  dt_land <- dt_land[!toupper(Ns_reg) %in% off_map]
+}
 message(sprintf(">>> [AgMIP] Start-map BUI/OLD from map year %s (%s).", nb$start_map_year[1], nb$start_map_file[1]))
-static_res <- add_static_start_map_classes(dt_land, nb, classes = c("bui", "old"))
+static_grid <- unique(dt[variable %in% c("land", "area"), .(model, region, Ns_reg, scenario, year = as.integer(year))])
+static_res <- add_static_start_map_classes(dt_land, nb, classes = c("bui", "old"), grid = static_grid)
 dt_land <- static_res$dt_land
 for (i in seq_len(nrow(static_res$sources))) {
   s_i <- static_res$sources[i]
@@ -291,100 +411,47 @@ ci_script_cands <- c(
 )
 ci_script <- ci_script_cands[file.exists(ci_script_cands)][1]
 if (!is.na(ci_script)) source(ci_script)
-ci_res <- calculate_agmip_cropping_intensity(dt, agmip_model_name, lu_map, area_conv_factor = area_conv_factor)
+ci_res <- calculate_agmip_cropping_intensity(dt, agmip_model_name, lu_map, area_conv_factor = area_conv_factor,
+                                             start_map_prm = nb[, .(Ns_reg, prm_base_km2)])
 crop_targets_country <- ci_res$crop_physical_targets
 
 # ---------------------------------------------------------------
-# 4.4 Disaggregate Forest Land into FOR|MAN and FOR|PRIM Targets
+# 4.4 Forest: FOR|PRIM held at the start map (never harmonized); FOR|MAN from the model
+#     (agmip_class_sources.csv: land:for - start-map FOR|PRIM, or land:for where the model's forest
+#     has no primary forest, MAGNET)
 # ---------------------------------------------------------------
-forest_base_path <- "data/aux_files/agmip_start_map_forest_baseline.csv"
-if (file.exists(forest_base_path)) {
-  fb <- fread(forest_base_path)
-  fb[, base_share_man := ifelse(for_tot_base_km2 > 0, for_man_base_km2 / for_tot_base_km2, 1.0)]
-  fb[, base_share_prim := 1.0 - base_share_man]
-} else {
-  fb <- data.table(Ns_reg = character(0), base_share_man = numeric(0), base_share_prim = numeric(0))
-}
-
-# Deduplicate variable ('land' takes precedence over 'area') before computing forest totals/subclasses
+# Deduplicate variable ('land' takes precedence over 'area') before computing forest totals
 for_raw <- dt[variable %in% c("land", "area") & item %in% c("for", "for|man", "for|prim")]
 for_raw[, var_prio := fifelse(variable == "land", 1L, 2L)]
 for_dedup <- for_raw[order(var_prio), .(area_km2 = sum(value * area_conv_factor, na.rm = TRUE)),
                      by = .(model, region, Ns_reg, scenario, year = as.integer(year), item, var_prio)]
 for_dedup <- for_dedup[order(var_prio), .SD[1], by = .(model, region, Ns_reg, scenario, year, item)]
-
-dyn_for <- for_dedup[item %in% c("for|man", "for|prim"), .(
-  model, region, Ns_reg, scenario, year, item, area_dyn = area_km2
-)]
-
-if (nrow(dyn_for) > 0) {
-  dyn_for_wide <- dcast(dyn_for, model + region + Ns_reg + scenario + year ~ item, value.var = "area_dyn", fill = 0)
-  if (!"for|man" %in% names(dyn_for_wide)) dyn_for_wide[, `for|man` := 0]
-  if (!"for|prim" %in% names(dyn_for_wide)) dyn_for_wide[, `for|prim` := 0]
-  dyn_for_wide[, sum_dyn := `for|man` + `for|prim`]
-} else {
-  dyn_for_wide <- data.table(model = character(0), region = character(0), Ns_reg = character(0),
-                             scenario = character(0), year = integer(0), `for|man` = numeric(0),
-                             `for|prim` = numeric(0), sum_dyn = numeric(0))
+# Total forest: explicit 'for' if reported, else the exact sum of 'for|man' + 'for|prim' (never max())
+tot_for_dt <- for_dedup[, .(tot_for_km2 = if (any(item == "for")) sum(area_km2[item == "for"]) else sum(area_km2[item %in% c("for|man", "for|prim")])),
+                        by = .(model, region, Ns_reg, scenario, year)]
+tot_for_dt[, for_rule := vapply(tolower(model), function(m) class_source(class_sources, m, "FOR|MAN"), character(1))]
+prim_src <- unique(vapply(unique(tolower(tot_for_dt$model)), function(m) class_source(class_sources, m, "FOR|PRIM"), character(1)))
+if (any(prim_src != "start_map")) stop("FOR|PRIM must come from the start map (agmip_class_sources.csv).", call. = FALSE)
+for_targets <- merge(tot_for_dt, nb[, .(Ns_reg, prim_base_km2)], by = "Ns_reg", all.x = TRUE)
+miss_prim <- unique(for_targets[is.na(prim_base_km2), Ns_reg])
+if (length(miss_prim)) message(">>> [AgMIP] No start-map FOR|PRIM for region(s) outside the start map: ", paste(miss_prim, collapse = ", "))
+for_targets[is.na(prim_base_km2), prim_base_km2 := 0]
+bad_rule <- setdiff(unique(for_targets$for_rule), c("model_minus_start_map", "model"))
+if (length(bad_rule)) stop("Unsupported FOR|MAN source in agmip_class_sources.csv: ", paste(bad_rule, collapse = ", "), call. = FALSE)
+for_targets[, man_area_km2 := fifelse(for_rule == "model_minus_start_map", tot_for_km2 - prim_base_km2, tot_for_km2)]
+neg_man <- for_targets[man_area_km2 < 0]
+if (nrow(neg_man)) {
+  warning(sprintf(">>> [AgMIP] Model forest is smaller than start-map FOR|PRIM in %d case(s) (FOR|MAN set to 0; %.1f km2 of primary forest not in the model): %s",
+                  nrow(neg_man), -sum(neg_man$man_area_km2), paste(unique(paste(neg_man$model, neg_man$Ns_reg)), collapse = ", ")), call. = FALSE)
+  for_targets[man_area_km2 < 0, man_area_km2 := 0]
 }
-
-# Total forest: explicit 'for' if reported, else exact sum of 'for|man' + 'for|prim' (never max())
-for_explicit <- for_dedup[item == "for", .(tot_for_km2 = area_km2), by = .(model, region, Ns_reg, scenario, year)]
-tot_for_dt <- merge(
-  unique(for_dedup[, .(model, region, Ns_reg, scenario, year)]),
-  for_explicit,
-  by = c("model", "region", "Ns_reg", "scenario", "year"),
-  all.x = TRUE
-)
-tot_for_dt <- merge(tot_for_dt, dyn_for_wide, by = c("model", "region", "Ns_reg", "scenario", "year"), all.x = TRUE)
-tot_for_dt[is.na(sum_dyn), sum_dyn := 0]
-tot_for_dt[is.na(`for|man`), `for|man` := 0]
-tot_for_dt[is.na(`for|prim`), `for|prim` := 0]
-tot_for_dt[is.na(tot_for_km2), tot_for_km2 := sum_dyn]
-
-for_targets <- merge(tot_for_dt, fb[, .(Ns_reg, base_share_man, base_share_prim)], by = "Ns_reg", all.x = TRUE)
-needs_base_share <- for_targets[!(`for|man` > 0 & `for|prim` > 0) & !(`for|man` > 0 & (tot_for_km2 - `for|man`) > 1e-3)]
-missing_for_regs <- unique(needs_base_share[is.na(base_share_man) | is.na(base_share_prim)]$Ns_reg)
-if (length(missing_for_regs) > 0) {
-  stop(sprintf(
-    "Missing forest baseline MAN/PRIM shares in '%s' for region(s): %s. Invented 90/10 split is prohibited.",
-    forest_base_path, paste(missing_for_regs, collapse = ", ")
-  ), call. = FALSE)
-}
-
-# Compute dynamic or baseline shares
-for_targets[, `:=`(
-  man_area_km2 = fifelse(
-    `for|man` > 0 & `for|prim` > 0,
-    tot_for_km2 * (`for|man` / sum_dyn),
-    fifelse(
-      `for|man` > 0 & (tot_for_km2 - `for|man`) > 1e-3,
-      `for|man`,
-      fifelse(
-        `for|man` > 0 & `for|prim` == 0,
-        tot_for_km2 * base_share_man,
-        tot_for_km2 * base_share_man
-      )
-    )
-  ),
-  prim_area_km2 = fifelse(
-    `for|man` > 0 & `for|prim` > 0,
-    tot_for_km2 * (`for|prim` / sum_dyn),
-    fifelse(
-      `for|man` > 0 & (tot_for_km2 - `for|man`) > 1e-3,
-      pmax(tot_for_km2 - `for|man`, 0),
-      fifelse(
-        `for|man` > 0 & `for|prim` == 0,
-        tot_for_km2 * base_share_prim,
-        tot_for_km2 * base_share_prim
-      )
-    )
-  )
-)]
+for_targets[, prim_area_km2 := prim_base_km2]
+message(sprintf(">>> [AgMIP] Forest: FOR|PRIM held at the start map (%.1f km2 per year); FOR|MAN from the model (%s).",
+                sum(unique(for_targets[, .(Ns_reg, prim_base_km2)])$prim_base_km2), paste(unique(paste(for_targets$model, for_targets$for_rule)), collapse = ", ")))
 
 forest_targets_country <- rbind(
-  for_targets[man_area_km2 > 0, .(model, region, Ns_reg, lu_class = "FOR|MAN", scenario, year, area_km2 = man_area_km2)],
-  for_targets[prim_area_km2 > 0, .(model, region, Ns_reg, lu_class = "FOR|PRIM", scenario, year, area_km2 = prim_area_km2)]
+  for_targets[, .(model, region, Ns_reg, lu_class = "FOR|MAN", scenario, year, area_km2 = man_area_km2)],
+  for_targets[, .(model, region, Ns_reg, lu_class = "FOR|PRIM", scenario, year, area_km2 = prim_area_km2)]
 )
 
 if (nrow(crop_targets_country) > 0) {
@@ -422,6 +489,20 @@ if (nrow(crop_targets_country) > 0) {
   land_targets_country[lu_class %in% c("CRP|ARA", "ARA"), lu_class := "CRP|ARA"]
   
   LUC_targets_country <- rbindlist(list(land_targets_country, forest_targets_country), use.names = TRUE, fill = TRUE)
+}
+
+# ---------------------------------------------------------------
+# 4.45 Fit to the start map: OLD|FOR pool, ONV as remainder, report where the model needs more land than exists
+#      (targets kept there; the start-map harmonization absorbs the shortfall)
+# ---------------------------------------------------------------
+fit_res <- fit_targets_to_start_map(LUC_targets_country, nb, class_sources)
+LUC_targets_country <- fit_res$targets
+if (exists("save_intermediate")) {
+  save_intermediate(fit_res$shortfall, "land_shortfall")
+  onv_ledger <- build_onv_ledger(LUC_targets_country, nb, model_natural)
+  save_intermediate(onv_ledger, "onv_pool_ledger")
+  message(sprintf(">>> [AgMIP] ONV ledger: largest net take %.1f km2, largest give-back %.1f km2.",
+                  max(onv_ledger$onv_net_take_km2), -min(onv_ledger$onv_net_take_km2)))
 }
 
 # ---------------------------------------------------------------

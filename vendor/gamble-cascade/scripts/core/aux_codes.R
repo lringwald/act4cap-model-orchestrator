@@ -24,6 +24,9 @@ get_latest_file_aux <- function(files) {
   return(sorted_files[1])
 }
 
+# resolve_grid_mapping_file(): 1 km master mapping, newest vintage by name unless config.R names one (scripts/core/grid_mapping.R)
+if (!exists("resolve_grid_mapping_file", mode = "function")) source("scripts/core/grid_mapping.R")
+
 # Standardize regional column to Ns_reg
 standardize_ns_reg_col <- function(dt) {
   if (!is.data.frame(dt)) return(dt)
@@ -209,7 +212,10 @@ write_ipf_diagnostics <- function(step = "") {
     }
   }
   if (exists("output_prefix", envir = .GlobalEnv) && exists("paths", envir = .GlobalEnv) && !is.null(paths$output_dir) &&
-      dir.exists(paths$output_dir) && basename(paths$output_dir) == get("output_prefix", envir = .GlobalEnv)) {
+      dir.exists(paths$output_dir) &&
+      (basename(paths$output_dir) == get("output_prefix", envir = .GlobalEnv) ||
+       identical(basename(paths$output_dir), "gamble-cascade") ||
+       isTRUE(get0(".OUTPUT_DIR_READY", envir = .GlobalEnv)))) {
     out <- file.path(paths$output_dir, paste0(get("output_prefix", envir = .GlobalEnv), "_intermediate_resolutions.csv"))
     tmp <- paste0(out, ".tmp")
     data.table::fwrite(reg, tmp)

@@ -19,7 +19,25 @@ require(progress)
 #' @param xmat_full Optional `data.table` of static spatially explicit explanatory variables.
 #' @param xmat_proj_full Optional `data.table` of dynamic projected explanatory variables over time.
 #' @param betas_full Optional `data.table` of transition coefficients matching `xmat`.
-#' @param exo_priors_all Optional `data.table` of exogenous spatial priors (e.g., policy constraints).
+#' @param seed Master seed: each region x scenario chunk draws from its own seed derived from it and the chunk's identity
+#'   (prior jitter, optimizer restart noise), so results do not depend on the order or set of chunks run.
+#' @param exo_prior_weight Weight of a prior (`priors`, `exo_priors_all`) where a transition also has a model utility:
+#'   combined utility = (1 - w) * U_mnl + w * U_prior. Default 0.5.
+#' @param exo_priors_all Optional `data.table` of exogenous spatial priors (e.g., policy constraints):
+#'   `ns`, `value`, and optionally `from_class`, `to_class`, `times`. A missing or empty source
+#'   class, destination class or period applies the prior to all of them (`__NA_LU__`,
+#'   `__NA_TIME__`). Classes that occur in no target are reported with a warning. Exogenous and
+#'   model priors are combined by their maximum per pixel and transition.
+#' @param predict_model Optional `transition_utility_adapter`: a list with a function
+#'   `utilities(from_class, ns, to_class, timestep, areas)` returning log-utilities in the
+#'   from-class gauge (rows = `ns`, columns = `to_class`). The adapter resolves its own
+#'   parameters per unit (e.g. from a group key it carries per unit), so it replaces
+#'   `xmat_full` / `betas_full` entirely: passing both stops, and the region-matching of
+#'   betas (`.resolve_region_betas()`) is never used on this path. It is handed to
+#'   [downscale()] and on to `solve_biascorr_lu()` for every region, period and from-class.
+#'   An adapter may carry `flat_regions` (region IDs, as in `region_cols`) it has no model for:
+#'   those regions are solved without MNL priors (flat; exogenous priors alone, as when no
+#'   prior model is given) and the adapter is not called there.
 #' @param region_cols Character vector specifying the spatial region grouping columns.
 #' @param scen_cols Character string specifying the scenario column.
 #' @param time_col Character string specifying the timestep column.
@@ -244,6 +262,7 @@ execute_luc_downscaling <- function(
   xmat_proj_full = NULL,
   betas_full = NULL,
   exo_priors_all = NULL,
+  predict_model = NULL,
   region_cols = "Ns_reg",
   scen_cols = "scenario",
   time_col = "times",
@@ -268,14 +287,39 @@ execute_luc_downscaling <- function(
   base_year = NULL,
   write_static_regions = TRUE,
   allowed_transitions = NULL,
-  on_disallowed = c("stop", "drop")
+  on_disallowed = c("stop", "drop"),
+  seed = 1L,
+  exo_prior_weight = 0.5
 ) {
+  # exo_prior_weight: where a transition has both a model (MNL) utility and a prior from `priors` / `exo_priors_all`,
+  # the combined utility is (1 - w) * U_mnl + w * U_prior (combine_utilities); transitions with a prior only keep
+  # weight 1. Default 0.5 (the value used before it became an argument).
+  if (!is.numeric(exo_prior_weight) || length(exo_prior_weight) != 1L || exo_prior_weight < 0 || exo_prior_weight > 1)
+    stop("execute_luc_downscaling: exo_prior_weight must be one number in [0, 1]", call. = FALSE)
+  # seed: master seed. Each region x scenario chunk draws from its own seed, derived from the master seed and
+  # the chunk's identity (.chunk_seed), so results do not depend on the order or set of chunks run; the
+  # caller's random-number state is restored on exit. Random draws in a chunk: the prior jitter and the
+  # optimizer's restart noise.
+  if (exists(".Random.seed", envir = globalenv())) {
+    .old_seed <- get(".Random.seed", envir = globalenv())
+    on.exit(assign(".Random.seed", .old_seed, envir = globalenv()), add = TRUE)
+  }
   # allowed_transitions: optional table (from_class, to_class, allowed) of the
   # allowed-transition matrix (normalize_allowed_transitions()). Targets for
   # disallowed pairs stop the run (on_disallowed = "stop") or are dropped and logged
   # ("drop"); after solving, no disallowed pair may hold area. NULL: no check.
   on_disallowed <- match.arg(on_disallowed)
   disallowed_tr <- normalize_allowed_transitions(allowed_transitions)
+  # Prior source: linear betas (xmat_full %*% betas_full) OR a transition-utility adapter, never
+  # both. With an adapter, parameters are resolved per unit inside it, so the betas' region
+  # matching (.resolve_region_betas, including its "apply every beta everywhere" fallback) is
+  # unreachable: the betas branch of the region loop is not entered at all.
+  if (!is.null(predict_model)) {
+    if (!inherits(predict_model, "transition_utility_adapter") || !is.function(predict_model$utilities))
+      stop("execute_luc_downscaling: predict_model must be a transition_utility_adapter with a utilities() function")
+    if (!is.null(betas_full) || !is.null(xmat_full) || !is.null(xmat_proj_full))
+      stop("execute_luc_downscaling: pass either predict_model or xmat_full/betas_full, not both")
+  }
   # Ensure inputs are data.tables
   if (!is.data.table(targets)) setDT(targets)
   if (!is.data.table(start_map)) setDT(start_map)
@@ -341,6 +385,8 @@ execute_luc_downscaling <- function(
   if (pixel_id_col %in% names(start_map)) setnames(start_map, pixel_id_col, "ns")
   if (!is.null(priors) && pixel_id_col %in% names(priors)) setnames(priors, pixel_id_col, "ns")
   if (!is.null(exo_priors_all) && pixel_id_col %in% names(exo_priors_all)) setnames(exo_priors_all, pixel_id_col, "ns")
+  # A prior without a source class, destination class or period applies to all of them
+  exo_priors_all <- .complete_exo_priors(exo_priors_all, targets)
 
   # Mock mappings expected by engine
   mappings <- list(mapping_grid = mapping_grid)
@@ -466,6 +512,7 @@ unlink(c(files$luc_output, files$lu_output))
 for (iter in seq_len(nrow(ds_grid))) {
   temp_Ns   <- ds_grid[iter, .REGION_ID.]
   temp_scen <- ds_grid[iter, .SCEN_ID.]
+  set.seed(.chunk_seed(seed, paste(temp_Ns, temp_scen, sep = "|")))
   
   cli_alert_info("Processing Scenario: {temp_scen} | Region: {temp_Ns}")
   
@@ -572,7 +619,21 @@ for (iter in seq_len(nrow(ds_grid))) {
   restrict_region <- restrict_region[, .(value = suppressWarnings(max(value, na.rm = TRUE))), by = by_cols]
   
   # 3.3.5 Prepare xmat and betas for Region
-  if (!is.null(xmat_split) && !is.null(betas_full)) {
+  # A region the adapter declares it has no model for is solved flat: no adapter, no betas.
+  region_predict_model <- predict_model
+  if (!is.null(predict_model) && as.character(temp_Ns) %in% as.character(predict_model$flat_regions)) {
+    region_predict_model <- NULL
+    cli_alert_warning("Region {temp_Ns}: no MNL model utility (adapter flat_regions); downscaled without MNL priors")
+  }
+  if (!is.null(region_predict_model)) {
+    # Adapter path: no xmat, no betas, no region matching. Every transition has a model
+    # utility, so exogenous priors are blended at weight exo_prior_weight (as for pairs with betas below).
+    xmat_region <- NULL
+    xmat_proj_region <- NULL
+    betas_region <- NULL
+    xmat_coltype <- NULL
+    if (nrow(priors_region) > 0) priors_region[, weight := exo_prior_weight]   # every to-class has a model utility here
+  } else if (!is.null(xmat_split) && !is.null(betas_full)) {
     # Subset xmat to only the 'ns' (spatial IDs) present in the current region
     xmat_region <- xmat_split[[as.character(temp_Ns)]]
     # --- DYNAMIC TYPE ASSIGNMENT (as data.table) ---
@@ -783,20 +844,20 @@ for (iter in seq_len(nrow(ds_grid))) {
       if ("from_class" %in% names(betas_region)) {
         beta_avail <- unique(betas_region[, .(from_class, to_class)])
         beta_avail[, has_beta := TRUE]
-        priors_region[beta_avail, on = .(from_class, to_class), weight := 0.5]
+        priors_region[beta_avail, on = .(from_class, to_class), weight := exo_prior_weight]
         
         to_class_with_betas <- unique(betas_region$to_class)
-        priors_region[from_class == "__NA_LU__" & to_class %in% to_class_with_betas, weight := 0.5]
+        priors_region[from_class == "__NA_LU__" & to_class %in% to_class_with_betas, weight := exo_prior_weight]
         
         from_class_with_betas <- unique(betas_region$from_class)
-        priors_region[to_class == "__NA_LU__" & from_class %in% from_class_with_betas, weight := 0.5]
+        priors_region[to_class == "__NA_LU__" & from_class %in% from_class_with_betas, weight := exo_prior_weight]
       } else {
         beta_avail <- unique(betas_region[, .(to_class)])
         beta_avail[, has_beta := TRUE]
-        priors_region[beta_avail, on = .(to_class), weight := 0.5]
+        priors_region[beta_avail, on = .(to_class), weight := exo_prior_weight]
         
         to_class_with_betas <- unique(betas_region$to_class)
-        priors_region[from_class == "__NA_LU__" & to_class %in% to_class_with_betas, weight := 0.5]
+        priors_region[from_class == "__NA_LU__" & to_class %in% to_class_with_betas, weight := exo_prior_weight]
       }
     }
   } else {
@@ -817,6 +878,7 @@ for (iter in seq_len(nrow(ds_grid))) {
     xmat_dyn_fun = xmat_share_to,
     #xmat_proj    = xmat_proj_region,
     betas = if (is.null(betas_region) || nrow(betas_region) == 0) NULL else betas_region,
+    predict_model = region_predict_model,
     options       = downscale_control(
       mode = if (exists("DOWNSCALE_MODE")) DOWNSCALE_MODE else "exact",
       track_performance = TRUE,

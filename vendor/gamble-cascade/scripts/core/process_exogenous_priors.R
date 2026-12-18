@@ -10,6 +10,8 @@ require(data.table)
 require(cli)
 
 cli_h2("Processing Exogenous Priors")
+if (!exists("downscale_resolution") || !exists("save_intermediate", mode = "function"))
+  stop("process_exogenous_priors.R: run it inside the pipeline (needs downscale_resolution and save_intermediate()).")
 
 # 1. Configuration (inherit from master_downscaling.R if run within pipeline)
 if (!exists("PIXEL_RES")) PIXEL_RES <- 10
@@ -27,14 +29,10 @@ if (exists("mappings") && !is.null(mappings$mapping_grid)) {
   mapping_grid <- copy(mappings$mapping_grid)
 } else {
   # Look for the latest parquet file first, fallback to rds
-  mapping_files_pq <- list.files(paths$gridwork_dir, pattern = "one_kmID_master_mapping_.*\\.parquet", full.names = TRUE)
-  if (length(mapping_files_pq) > 0) {
-    mapping_grid_path_parquet <- sort(mapping_files_pq, decreasing = TRUE)[1]
-    mapping_grid_path_rds     <- sub("\\.parquet$", ".rds", mapping_grid_path_parquet)
-  } else {
-    mapping_grid_path_parquet <- file.path(paths$gridwork_dir, "one_kmID_master_mapping_2026-08-12.parquet")
-    mapping_grid_path_rds     <- file.path(paths$gridwork_dir, "one_kmID_master_mapping_2026-08-12.rds")
-  }
+  # Mapping of the pipeline: newest mapping vintage by name unless config.R names one.
+  if (!exists("resolve_grid_mapping_file", mode = "function")) source("scripts/core/grid_mapping.R")
+  mapping_grid_path_parquet <- resolve_grid_mapping_file(aux_dir = paths$gridwork_dir)
+  mapping_grid_path_rds     <- NA_character_
   
   if (file.exists(mapping_grid_path_parquet)) {
     message(">>> Loading mapping grid from parquet...")
@@ -130,26 +128,18 @@ if (file.exists(wetland_path)) {
   # Format for downscale ingestion
   exogenous_wetland_prior[, to_class := "Wetlands_restored"]
   
-  # The downscale function typically expects 'from_class', 'to_class', 'times', 'value', 'ns'
-  # If a specific 'from_class' is not provided, this represents an unconditional prior/target for 'to_class'.
-  # Adding placeholder columns to match standard downscalr prior formats.
-  # Adjust 'times' or 'from_class' below if you want this to apply to a specific year or transition.
-  exogenous_wetland_prior[, from_class := "__NA_LU__"]
-  exogenous_wetland_prior[, times := "__NA_TIME__"]
   
   # Reorder columns
-  setcolorder(exogenous_wetland_prior, c("ns", "from_class", "to_class", "times", "value"))
+  # no from_class and no times (decision 2026-12-03): only the to-class is set; the engine applies the prior to every
+  # from-class and every period (.complete_exo_priors fills both wildcards and logs it)
+  setcolorder(exogenous_wetland_prior, c("ns", "to_class", "value"))
   
   # Do NOT filter out zero values because we specifically injected 1e-6 as a fallback
   # exogenous_wetland_prior <- exogenous_wetland_prior[value > 0]
   
-  # Save the output
-  if (!dir.exists(paths$temp)) dir.create(paths$temp)
-  out_path <- file.path(paths$temp, "exogenous_priors_wetland.rds")
-  dir.create(paths$temp, showWarnings = FALSE)
-  saveRDS(exogenous_wetland_prior, out_path)
-  
-  message(">>> Exogenous wetland priors saved to: ", out_path)
+  # Save as a run-scoped intermediate (read by load_priors_and_restrictions via cfg$exogenous_prior_intermediates_res)
+  save_intermediate(exogenous_wetland_prior, "exogenous_priors_wetland", downscale_resolution)
+  message(">>> Exogenous wetland priors saved (intermediate exogenous_priors_wetland).")
   
 } else {
   message(">>> Wetland dataset not found at: ", wetland_path)
@@ -182,29 +172,25 @@ if (file.exists(allPA_path)) {
   
   # Create two rows per ns for the specific transitions
   prior_allPA_forest <- copy(exogenous_allPA_prior)
-  prior_allPA_forest[, from_class := "Forest"]
-  prior_allPA_forest[, to_class := "Forest_protected"]
-  prior_allPA_forest[, times := "__NA_TIME__"]
+  prior_allPA_forest[, to_class := "Forests_protected"]
 
   prior_allPA_natural <- copy(exogenous_allPA_prior)
-  prior_allPA_natural[, from_class := "Natural_unmanaged"]
   prior_allPA_natural[, to_class := "Natural_protected"]
-  prior_allPA_natural[, times := "__NA_TIME__"]
 
   exogenous_allPA_prior <- rbindlist(list(prior_allPA_forest, prior_allPA_natural))
   
   # Reorder columns
-  setcolorder(exogenous_allPA_prior, c("ns", "from_class", "to_class", "times", "value"))
+  # no from_class and no times (decision 2026-12-03): only the protected to-class is set; the engine applies the prior to every
+  # from-class and every period (.complete_exo_priors fills both wildcards and logs it)
+  setcolorder(exogenous_allPA_prior, c("ns", "to_class", "value"))
   
   # Filter out zero values to keep it sparse
   exogenous_allPA_prior <- exogenous_allPA_prior[value > 0]
   
-  # Save the output
-  if (!dir.exists(paths$temp)) dir.create(paths$temp)
-  out_path <- file.path(paths$temp, "exogenous_priors_allPA.rds")
-  saveRDS(exogenous_allPA_prior, out_path)
+  # Save as a run-scoped intermediate (read by load_priors_and_restrictions via cfg$exogenous_prior_intermediates_res)
+  save_intermediate(exogenous_allPA_prior, "exogenous_priors_allPA", downscale_resolution)
   
-  message(">>> Exogenous allPA priors saved to: ", out_path)
+  message(">>> Exogenous allPA priors saved (intermediate exogenous_priors_allPA).")
   
 } else {
   message(">>> allPA dataset not found at: ", allPA_path)
@@ -241,29 +227,24 @@ if (file.exists(n2k_path)) {
   
   # Create two rows per ns for the specific transitions
   prior_n2k_forest <- copy(exogenous_n2k_prior)
-  prior_n2k_forest[, from_class := "Forest"]
-  prior_n2k_forest[, to_class := "Forest_protected"]
-  prior_n2k_forest[, times := "__NA_TIME__"]
+  prior_n2k_forest[, to_class := "Forests_protected"]
 
   prior_n2k_natural <- copy(exogenous_n2k_prior)
-  prior_n2k_natural[, from_class := "Natural_unmanaged"]
   prior_n2k_natural[, to_class := "Natural_protected"]
-  prior_n2k_natural[, times := "__NA_TIME__"]
 
   exogenous_n2k_prior <- rbindlist(list(prior_n2k_forest, prior_n2k_natural))
   
   # Reorder columns
-  setcolorder(exogenous_n2k_prior, c("ns", "from_class", "to_class", "times", "value"))
+  # no from_class and no times (decision 2026-12-03): only the protected to-class is set
+  setcolorder(exogenous_n2k_prior, c("ns", "to_class", "value"))
   
   # Filter out zero values to keep it sparse
   exogenous_n2k_prior <- exogenous_n2k_prior[value > 0]
   
-  # Save the output
-  if (!dir.exists(paths$temp)) dir.create(paths$temp)
-  out_path <- file.path(paths$temp, "exogenous_priors_n2k.rds")
-  saveRDS(exogenous_n2k_prior, out_path)
+  # Save as a run-scoped intermediate (read by load_priors_and_restrictions via cfg$exogenous_prior_intermediates_res)
+  save_intermediate(exogenous_n2k_prior, "exogenous_priors_n2k", downscale_resolution)
   
-  message(">>> Exogenous N2K priors saved to: ", out_path)
+  message(">>> Exogenous N2K priors saved (intermediate exogenous_priors_n2k).")
   
 } else {
   message(">>> N2K dataset not found at: ", n2k_path)

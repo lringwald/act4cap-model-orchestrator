@@ -156,7 +156,7 @@ The orchestrator seamlessly handles cross-platform storage paths between Linux c
 
 The routine accepts macro-model inputs with flexible vintage selection via the `INPUT_FILE` knob:
 - **Explicit Filename/Path**: Specify an exact input file (e.g. `20260428_compr_scens_merge_MAGNET_CluMondo_IMAGE_GLOBIOM_CAPRI.csv` or a custom dataset). The orchestrator locates it either by absolute path or searches candidate input directories.
-- **Auto-Detected Latest Vintage**: If `INPUT_FILE` is left empty or set to `"latest"`, the orchestrator inspects the macro model directories (`INPUT_DIR`, `P:/globiom/Projects/DS_AgMIP/AgMIP_output`, etc.), parses date prefixes (`YYYYMMDD`) and file modification times (`mtime`), and automatically selects the most recent vintage (e.g. `20260916_compr_scens_merge.csv`).
+- **Named input only**: `INPUT_FILE` is required: one file name, or `model=file` pairs. It is looked up under `WORK_DIR/INPUT_DIR` (`<model>/`, `merged/`, top level), its sha256 is recorded, and a name found with different contents in two places stops the run. The former `"latest"` auto-detection (newest date prefix across several drives) was removed on 2026-12-18.
 
 ## Step Output Auto-Resolution & Incremental Resumption
 

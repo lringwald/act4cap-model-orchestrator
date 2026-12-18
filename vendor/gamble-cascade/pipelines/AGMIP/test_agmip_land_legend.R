@@ -92,16 +92,78 @@ expect_error(calculate_agmip_cropping_intensity(dt_c_bad, "capri", lu_c), "small
 cat("\n[4] GLOBIOM: ECP from land, outside crp\n")
 dt_g <- rbind(mk("globiom", "land", c("crp", "ecp"), c(60, 4)), mk("globiom", "area", "wht", 40))
 lu_g <- data.table(model = "globiom", variable = "area", agmip_item = "wht", lum_class = "Cropland", is_aggregate = FALSE)
-res <- calculate_agmip_cropping_intensity(dt_g, "globiom", lu_g)
+# Permanent crops held at the start map (user decision 2026-12-11): 100 km2 -> arable = 600 - 100 = 500 km2
+res <- calculate_agmip_cropping_intensity(dt_g, "globiom", lu_g, start_map_prm = data.table(Ns_reg = "Germany", prm_base_km2 = 100))
 t30 <- res$crop_physical_targets[year == 2030L]
 v <- setNames(t30$area_km2, t30$lu_class)
-check(isTRUE(all.equal(v[["CRP|ARA|WHT"]], 400)) && isTRUE(all.equal(v[["CRP|ARA|OTH"]], 200)),
-      "GLOBIOM arable crops + OTH = land:crp")
+check(isTRUE(all.equal(v[["CRP|ARA|WHT"]], 400)) && isTRUE(all.equal(v[["CRP|ARA|OTH"]], 100)),
+      "GLOBIOM arable crops + OTH = land:crp - start-map CRP|PRM")
+check(isTRUE(all.equal(v[["CRP|PRM"]], 100)), "GLOBIOM CRP|PRM = start-map permanent crops")
 check(isTRUE(all.equal(v[["CRP|ARA|ECP"]], 40)), "GLOBIOM CRP|ARA|ECP = land:ecp")
 check(isTRUE(all.equal(sum(v), 640)), "GLOBIOM cropland total = crp + ecp")
+expect_error(calculate_agmip_cropping_intensity(dt_g, "globiom", lu_g), "start_map_prm is missing",
+             "GLOBIOM without start-map permanent crops stops the run")
 
 cat("\n[5] No silent crop-list fallback\n")
 expect_error(calculate_agmip_cropping_intensity(dt_g, "globiom", lu_g[0]), "refusing to guess",
              "empty legend stops instead of using a hard-coded crop list")
+
+cat("\n[6] MAGNET: permanent crops held at the start map, fruit + nuts inside them\n")
+# land:crp 50 kha = 500 km2; area wht 20 kha, vfn|fru 3 kha (30 km2)
+dt_m <- rbind(mk("magnet", "land", "crp", 50), mk("magnet", "area", c("wht", "vfn|fru"), c(20, 3)))
+lu_m <- data.table(model = "magnet", variable = "area", agmip_item = c("wht", "vfn|fru"), lum_class = "Cropland", is_aggregate = FALSE)
+res <- calculate_agmip_cropping_intensity(dt_m, "magnet", lu_m, start_map_prm = data.table(Ns_reg = "Germany", prm_base_km2 = 80))
+v <- with(res$crop_physical_targets[year == 2030L], setNames(area_km2, lu_class))
+check(isTRUE(all.equal(v[["CRP|PRM|FRU"]], 30)) && isTRUE(all.equal(v[["CRP|PRM|OTH"]], 50)),
+      "MAGNET CRP|PRM = start map 80 km2: FRU 30 + OTH 50")
+check(isTRUE(all.equal(v[["CRP|ARA|WHT"]], 200)) && isTRUE(all.equal(v[["CRP|ARA|OTH"]], 220)),
+      "MAGNET arable = crp 500 - CRP|PRM 80 = 420 km2")
+res <- calculate_agmip_cropping_intensity(dt_m, "magnet", lu_m, start_map_prm = data.table(Ns_reg = "Germany", prm_base_km2 = 10))
+v <- with(res$crop_physical_targets[year == 2030L], setNames(area_km2, lu_class))
+check(!"CRP|PRM|OTH" %in% names(v) && isTRUE(all.equal(v[["CRP|PRM|FRU"]], 30)),
+      "MAGNET fruit + nuts above the start map: the model area is used")
+check(isTRUE(all.equal(sum(v), 500)), "MAGNET cropland total = land:crp")
+
+cat("\n[7] Fit to the start map: ONV remainder, shortfall kept and reported, MAGNET OLD|FOR pool\n")
+fwrite(data.table(
+  model = rep(c("globiom", "magnet"), each = 9),
+  lu_class = rep(c("CRP|ARA", "CRP|PRM", "GRS", "FOR|MAN", "FOR|PRIM", "BUI", "OLD", "ONV", "OLD|FOR"), 2),
+  source = c("model", "start_map", "model", "model_minus_start_map", "start_map", "start_map", "start_map", "remainder", "pool",
+             "model", "start_map", "model", "model", "start_map", "start_map", "start_map", "remainder", "pool"),
+  expression = "test"), "cs.csv")
+cs <- read_class_sources("cs.csv")
+sm <- data.table(Ns_reg = "AAA", total_base_km2 = 1000, ara_base_km2 = 300, prm_base_km2 = 50, grs_base_km2 = 200,
+                 man_base_km2 = 250, prim_base_km2 = 50, bui_base_km2 = 50, old_base_km2 = 50, onv_base_km2 = 50)
+mkt <- function(model, cls, a1, a2) data.table(model = model, region = "aaa", Ns_reg = "AAA", lu_class = rep(cls, 2),
+                                              scenario = "s", year = rep(c(2020L, 2030L), each = length(cls)), area_km2 = c(a1, a2))
+cls <- c("CRP|ARA|WHT", "CRP|PRM", "GRS", "FOR|MAN", "FOR|PRIM", "BUI", "OLD")
+tA <- mkt("globiom", cls, c(280, 50, 210, 250, 50, 50, 50), c(250, 50, 200, 250, 50, 50, 50))
+fA <- fit_targets_to_start_map(tA, sm, cs)
+onv <- fA$targets[lu_class == "ONV"][order(year)]$area_km2
+check(isTRUE(all.equal(onv, c(60, 100))), "ONV = start-map total - all other classes (60, 100 km2)")
+check(isTRUE(all.equal(fA$targets[, sum(area_km2), by = year]$V1, c(1000, 1000))), "every year adds up to the start-map total")
+check(nrow(fA$shortfall) == 0, "no shortfall when the land suffices")
+led <- build_onv_ledger(fA$targets, sm)
+check(isTRUE(all.equal(led[year == 2030L]$onv_net_take_km2, -40)), "ledger: 40 km2 given back to ONV by 2030")
+tB <- copy(tA)[lu_class == "GRS", area_km2 := 400]
+fB <- fit_targets_to_start_map(tB, sm, cs)
+check(isTRUE(all.equal(fB$targets[lu_class == "GRS" & year == 2020L]$area_km2, 400)) &&
+        isTRUE(all.equal(fB$targets[lu_class == "ONV" & year == 2020L]$area_km2, 0)),
+      "land short: grassland target kept at 400 km2, ONV = 0 (harmonization absorbs the shortfall)")
+check(isTRUE(all.equal(unique(fB$shortfall[year == 2020L]$shortfall_km2), 130)) &&
+        isTRUE(all.equal(fB$shortfall[year == 2020L & class == "GRS"]$above_start_map_km2, 200)),
+      "the 130 km2 shortfall and grassland's 200 km2 above the start map are reported")
+check(isTRUE(all.equal(fB$targets[lu_class %in% c("BUI", "OLD") & year == 2020L]$area_km2, c(50, 50))),
+      "BUI and OLD stay at the start map")
+check(isTRUE(all.equal(fB$targets[lu_class == "FOR|PRIM"]$area_km2, c(50, 50))), "primary forest is never cut")
+tC <- mkt("magnet", cls, c(300, 50, 200, 150, 50, 50, 50), c(260, 50, 190, 220, 50, 50, 50))
+fC <- fit_targets_to_start_map(tC, sm, cs)
+check(isTRUE(all.equal(fC$targets[lu_class == "OLD|FOR"][order(year)]$area_km2, c(100, 80))),
+      "OLD|FOR = 250 - 150 = 100 km2, drawn down by the 20 km2 forest gain beyond the 50 km2 agricultural loss")
+check(isTRUE(all.equal(fC$targets[lu_class == "ONV"][order(year)]$area_km2, c(50, 50))), "MAGNET ONV unchanged (50 km2)")
+expect_error(fit_targets_to_start_map(rbind(tA, tA[1][, lu_class := "AFO"]), sm, cs), "without a declared source",
+             "an undeclared class stops the run")
+expect_error(fit_targets_to_start_map(copy(tA)[1, area_km2 := -5], sm, cs), "negative targets",
+             "negative targets stop the run")
 
 cat(sprintf("\nAll %d checks passed (synthetic fixtures).\n", n_ok))

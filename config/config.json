@@ -1,7 +1,7 @@
 {
   "TASK": "all",
   "MACRO_MODEL": "globiom",
-  "INPUT_FILE": "latest",
+  "INPUT_FILE": "",
   "CUSTOM_INPUT_FILE": "none",
   "DOWNSCALE_OUTPUT": "auto",
   "POSTMODELS": "all",
@@ -19,7 +19,7 @@
   "OUTPUT_DIR": "03_outputs",
   "INPUT_DIR": "00_inputs/macro_models",
   "CASCADING_GAMBLE_DIR": "/app/gamble-cascade",
-  "CASCADE_ENGINE_SOURCE": "live",
+  "CASCADE_ENGINE_SOURCE": "vendored",
   "SWATPLUS_DIR": "vendor/act4cap-swatplus",
   "BIODIVERSITY_LINK_DIR": "vendor/ACT4CAPbiodiversity"
 }

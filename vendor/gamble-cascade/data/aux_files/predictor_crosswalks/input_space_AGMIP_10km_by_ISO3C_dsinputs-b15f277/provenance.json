@@ -1,0 +1,188 @@
+{
+  "built": "2026-12-14 12:41:51 CET",
+  "code_commit": "870bcbfcca4e0a6dab7bca60013b5b6e89cc1fda",
+  "code_dirty": true,
+  "builder": "scripts/gamble_core/build_predictor_input_space_from_dsinputs.R",
+  "unit": "10 km x ISO3C (country before any region recode)",
+  "unit_key": "EEA_10kmID _ ISO3C",
+  "group_col": "ISO3C",
+  "base_year": 2020,
+  "years": [2000, 2010, 2020, 2030, 2040, 2050],
+  "socio_cols": ["log1p_Pop", "log1p_GDP"],
+  "rules": {
+    "base": "every input column from the source's 2020 row (the fit's covariate year); climate and the rest static",
+    "socio": "socio columns per downscaling period from socio_by_year.parquet: product levels, no anchoring to the fit's values (user decision 2026-12-10); SSP2 for every scenario (user decision 2026-12-14)",
+    "fill": "NA covariates were replaced by the country mean in the source (n_imputed -> n_filled)",
+    "fit_range": "[min, max] over the design's X_mat rows"
+  },
+  "inputs": {
+    "source": {
+      "path": "C:/Users/ringwald/AppData/Local/Temp/claude/s/511963758716/scratchpad/acc_verify/agmip_downscale_inputs_10km.rds",
+      "store": "acc://leostestkitchen/gprod-inputs-agmip-10km-2026-12-10/agmip_downscale_inputs_10km.rds",
+      "sha256": "aa739188ccc676cb1fdbb2adfab6077310027d427a582fe802c8853df637d061",
+      "rows": 351894,
+      "units": 58649,
+      "provenance": {
+        "built": "2026-12-10 18:17:01",
+        "master": {
+          "path": "/mnt/wdrv/cascadinggamble-core/data/02_intermediate/prior_model_1km_master_inputs.parquet",
+          "sha256": "b080953c5aea0b8fce851f33c52f8f4b6977aba404cfd53be0c924532a64f8b2"
+        },
+        "future": {
+          "path": "/mnt/wdrv/cascadinggamble-core/data/02_intermediate/prior_model_1km_future_inputs.parquet",
+          "sha256": "7cfed3f208a17f13f05b92b7294be73f63186f14d83885e9768cb1a634b80b6b"
+        },
+        "mapping": {
+          "path": "/mnt/wdrv/cascadinggamble-core/data/aux_files/one_kmID_master_mapping_2026-08-12.parquet",
+          "sha256": "848fd2b9a63e901a0d9c2c2e4b44de7aabb4c1252994c77da85e2d817b8e43ae"
+        },
+        "res_km": 10,
+        "units": ["EEA_10kmID", "ISO3C"],
+        "years": [2000, 2010, 2020, 2030, 2040, 2050],
+        "ssp_climate": "ssp370",
+        "ssp_gdp": "ssp2",
+        "climate_gcms": {
+          "bio12": {
+            "2041-2070": ["gfdl-esm4", "ipsl-cm6a-lr", "mpi-esm1-2-hr", "mri-esm2-0", "ukesm1-0-ll"],
+            "2071-2100": ["gfdl-esm4", "ipsl-cm6a-lr", "mpi-esm1-2-hr", "mri-esm2-0", "ukesm1-0-ll"]
+          },
+          "bio15": {
+            "2041-2070": ["gfdl-esm4", "ipsl-cm6a-lr", "mpi-esm1-2-hr", "mri-esm2-0", "ukesm1-0-ll"],
+            "2071-2100": ["gfdl-esm4", "ipsl-cm6a-lr", "mpi-esm1-2-hr", "mri-esm2-0", "ukesm1-0-ll"]
+          }
+        },
+        "recode": ["BLX", "BLX"],
+        "socio": {
+          "path": "/mnt/wdrv/gprod-inputs-socio-2026-12-09/socio_1km_gao_wsgdp_ssp2.parquet",
+          "sha256": "807e604c23e0da51cb71d52debfaa706071a2397249ffb6db5d8ff7f1158b3ed",
+          "note": "Pop and GDP of every year from this 1 km table (user, 2026-12-03)"
+        },
+        "method": "codes/downscale_inputs.R: design-builder definitions; years > 2020 by the delta method (see header)"
+      }
+    },
+    "predictor": {
+      "path": "G:/My Drive/R/gamble-core/output/prod_fits/agmip-d77d3f4/gamble_predictor.rds",
+      "sha256": "b7d0bca22780d0d6ed028bc875bb292aa83d5720b15ee7b4142533eb5c9fbc1e"
+    },
+    "design": {
+      "path": "G:/My Drive/R/gamble-core/output/designs/gprod-designs-2026-11-27b/pixel_model_inputs_AGMIP.rds",
+      "sha256": "9eb185ca10e5d45df13060c9c003bacfb955d4d4df2c53f30af465829b3641c7"
+    }
+  },
+  "output": {
+    "file": "input_space.parquet",
+    "sha256": "24411e985f67a9a34cbab175cc972dc2587a307478d76ff1b5bc08e5b43220dc",
+    "units": 58649,
+    "socio_by_year": {
+      "file": "socio_by_year.parquet",
+      "sha256": "3a6c55b6f24a92ce509810f41f23fb2983f17699525dee42592e930571427009",
+      "rows": 351894
+    }
+  },
+  "verification": {
+    "units_filled": 9998,
+    "units_outside_fit_range_base": 724
+  },
+  "fallback": {
+    "rule": "country mean (source n_imputed)",
+    "units": 9998
+  },
+  "extrapolation": [
+    {
+      "year": 2000,
+      "col": "log1p_Pop",
+      "units_below": 0,
+      "units_above": 5,
+      "fit_min": 0,
+      "fit_max": 13.7761882454614
+    },
+    {
+      "year": 2000,
+      "col": "log1p_GDP",
+      "units_below": 0,
+      "units_above": 16,
+      "fit_min": 0,
+      "fit_max": 24.5849009802767
+    },
+    {
+      "year": 2010,
+      "col": "log1p_Pop",
+      "units_below": 0,
+      "units_above": 5,
+      "fit_min": 0,
+      "fit_max": 13.7761882454614
+    },
+    {
+      "year": 2010,
+      "col": "log1p_GDP",
+      "units_below": 0,
+      "units_above": 12,
+      "fit_min": 0,
+      "fit_max": 24.5849009802767
+    },
+    {
+      "year": 2020,
+      "col": "log1p_Pop",
+      "units_below": 0,
+      "units_above": 8,
+      "fit_min": 0,
+      "fit_max": 13.7761882454614
+    },
+    {
+      "year": 2020,
+      "col": "log1p_GDP",
+      "units_below": 0,
+      "units_above": 18,
+      "fit_min": 0,
+      "fit_max": 24.5849009802767
+    },
+    {
+      "year": 2030,
+      "col": "log1p_Pop",
+      "units_below": 0,
+      "units_above": 8,
+      "fit_min": 0,
+      "fit_max": 13.7761882454614
+    },
+    {
+      "year": 2030,
+      "col": "log1p_GDP",
+      "units_below": 0,
+      "units_above": 12,
+      "fit_min": 0,
+      "fit_max": 24.5849009802767
+    },
+    {
+      "year": 2040,
+      "col": "log1p_Pop",
+      "units_below": 0,
+      "units_above": 10,
+      "fit_min": 0,
+      "fit_max": 13.7761882454614
+    },
+    {
+      "year": 2040,
+      "col": "log1p_GDP",
+      "units_below": 0,
+      "units_above": 17,
+      "fit_min": 0,
+      "fit_max": 24.5849009802767
+    },
+    {
+      "year": 2050,
+      "col": "log1p_Pop",
+      "units_below": 0,
+      "units_above": 9,
+      "fit_min": 0,
+      "fit_max": 13.7761882454614
+    },
+    {
+      "year": 2050,
+      "col": "log1p_GDP",
+      "units_below": 0,
+      "units_above": 25,
+      "fit_min": 0,
+      "fit_max": 24.5849009802767
+    }
+  ]
+}
