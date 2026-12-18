@@ -55,7 +55,7 @@ trial = routine("trial GLOBIOM base, pinned engine (PR #2)", {
     "NCORES": "4",
     "FORCE": "0",
     "RUN_DATE": "20261218",
-    "VERSION_TAG": "pinned",
+    "VERSION_TAG": "pinned2",  # new output folder: jobs cannot overwrite files from job 28700
     "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
     "OUTPUT_DIR": "03_outputs",
     "INPUT_DIR": "00_inputs/macro_models",
