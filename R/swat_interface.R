@@ -7,7 +7,7 @@
 #   3. Catchment-level surface runoff, water yield, N leaching, P runoff & erosion
 #   4. Spatially explicit cell-level and GeoTIFF raster exports (EPSG:3035)
 #   5. Reproducible multi-tier versioning labels:
-#      <model>_<scenario>_<macro_output_name>_<resolution>_<date>[_<custom_tag>][_TRIAL]
+#      <model>_<scenario>_<macro_output_name>_<resolution>_<date>[_<custom_tag>][_job<id>][_TRIAL]
 #
 # Upstream toolkit: /mnt/wdrv/swatplus_runs (Windows W:/swatplus_runs or Q:/swatplus_runs)
 # Strictly adheres to agent-rules-hub (data-integrity.md & data-pipelines.md):
