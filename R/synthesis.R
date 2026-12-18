@@ -292,8 +292,17 @@ synthesize_act4cap_results <- function(model,
     stop(sprintf("Failed to persist RUN_PROVENANCE.md '%s'.", prov_md), call. = FALSE)
   }
 
-  # 6. Maintain cumulative central registry index (outputs/synthesis/runs_index.csv)
-  index_file <- file.path(central_dir, "runs_index.csv")
+  # 6. Central registry index.
+  #    Off the accelerator: one cumulative file, outputs/synthesis/runs_index.csv, updated in place.
+  #    On the accelerator a job can add files to the project drive but not overwrite them, so the shared file
+  #    could never be updated (job 28710's row was refused); each job writes its own row to
+  #    outputs/synthesis/runs_index/job<id>.csv instead. read_runs_index() combines both.
+  job_id <- resolve_job_id()
+  index_file <- if (nzchar(job_id)) {
+    file.path(central_dir, "runs_index", sprintf("job%s.csv", job_id))
+  } else {
+    file.path(central_dir, "runs_index.csv")
+  }
   index_row <- data.table(
     tag              = fn$tag,
     model            = toupper(model),
@@ -304,13 +313,14 @@ synthesize_act4cap_results <- function(model,
     run_date         = if (!is.null(run_date) && nzchar(run_date)) run_date else format(Sys.Date(), "%Y%m%d"),
     job_directory    = fn$rel_job_dir,
     synthesis_csv    = file.path("synthesis", basename(central_csv)),
-    timestamp_utc    = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    timestamp_utc    = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    job_id           = job_id
   )
 
   # Central registry index maintenance: never wipe existing history on a transient read error
   tryCatch({
     combined_idx <- index_row
-    if (file.exists(index_file)) {
+    if (!nzchar(job_id) && file.exists(index_file)) {
       existing_idx <- fread(index_file)
       if (nrow(existing_idx) > 0 && "tag" %in% names(existing_idx)) {
         combined_idx <- rbind(existing_idx[tag != fn$tag], index_row, fill = TRUE)
@@ -318,10 +328,25 @@ synthesize_act4cap_results <- function(model,
     }
     safe_fwrite(combined_idx, index_file)
     tryCatch(Sys.chmod(index_file, mode = "0666", use_umask = FALSE), error = function(e) NULL)
-    cli_alert_success('Updated central runs index: {basename(index_file)}')
+    cli_alert_success('Updated central runs index: {file.path(basename(dirname(index_file)), basename(index_file))}')
   }, error = function(e) {
     cli_alert_warning('Central runs index update bypassed ({conditionMessage(e)}); existing history preserved and run manifest saved in {basename(manifest_file)}')
   })
 
   return(synth_csv)
+}
+
+# Every run in the central registry: the cumulative runs_index.csv (runs off the accelerator) plus one
+# runs_index/job<id>.csv per accelerator job. Columns missing from older rows are NA.
+read_runs_index <- function(central_dir) {
+  files <- c(file.path(central_dir, "runs_index.csv"),
+             sort(list.files(file.path(central_dir, "runs_index"), pattern = "^job[0-9]+\\.csv$", full.names = TRUE)))
+  files <- files[file.exists(files)]
+  if (!length(files)) return(data.table())
+  rbindlist(lapply(files, function(f) {
+    dt <- fread(f)
+    for (col in intersect(c("job_id", "run_date"), names(dt))) set(dt, j = col, value = as.character(dt[[col]]))
+    dt
+  }),
+            use.names = TRUE, fill = TRUE)
 }
