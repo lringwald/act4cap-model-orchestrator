@@ -1,0 +1,132 @@
+{
+  "built": "2026-12-02 17:16:39 CET",
+  "code_commit": "309c2c1b3e8c256cedacfc688d65b40d81af894f",
+  "code_dirty": true,
+  "design_model": "10km_mnlogit_rcpp_sym_by_GLOB_NUTS3_GLOBIOM_production_Ylag8y",
+  "fit_unit": "10 km x GLOB_NUTS3",
+  "fit_mapping_exclusions": "GLOB_NUTS3 in {GLOB_NA}",
+  "unit": "10 km x GLOB_NUTS3",
+  "unit_key": "EEA_10kmID _ GLOB_NUTS3",
+  "units_written": "units of the fit's definition without a design row",
+  "group_col": "GLOB_country",
+  "group_sliced": false,
+  "inputs": {
+    "design": {
+      "path": "../gamble-core/output/designs/gprod-designs-2026-11-27b/pixel_model_inputs_LAMASUS_GLOBIOM.rds",
+      "sha256": "2b7dfd6c9f1c8e7e59aa26e892426acafa1880440938040b0efc48c9c63535c6",
+      "builder_commit": "7f8d495e141e5251761ac0bd05ce85fbee413818"
+    },
+    "predictor": {
+      "path": "../gamble-core/output/prod_fits/globiom-578b9aa/gamble_predictor.rds",
+      "sha256": "dc3723835cd1c2f463e4f86e31cf76879adb6dd37b751dfd8cfb04ec792fa7b0"
+    },
+    "master_inputs": {
+      "path": "H:/R/LARGEDATAPROCESSING/cascadinggamble-jax/gc_inputs_v4/data/02_intermediate/prior_model_1km_master_inputs.parquet",
+      "sha256": "b080953c5aea0b8fce851f33c52f8f4b6977aba404cfd53be0c924532a64f8b2"
+    },
+    "grid_mapping": {
+      "path": "data/aux_files/one_kmID_master_mapping_2026-11-27b.parquet",
+      "sha256": "ec87757c858ad1ab082dcb13e62b6c79aee467bae4b9893e03ca170a3c3c0f36"
+    }
+  },
+  "output": {
+    "file": "input_space.parquet",
+    "sha256": "1dfdf6a6840870823dd1382e55d214dd38a9446241116ccc4f054dec49d577f0",
+    "units": 23842,
+    "columns": ["Slope_rad", "Elevation", "Aspect_cos_mean", "Aspect_sin_mean", "allPA_share", "CISI", "Growing_Degree_Days_gdd5", "Precipitation_Seasonality_bio15", "Annual_Precipitation_bio12", "spei48", "log1p_Pop", "log1p_GDP", "GHM_HI", "GHM_TI", "OC_TOP_s1", "OC_TOP_s2", "OC_TOP_s3", "OC_TOP_s4", "OC_TOP_s5", "ROO_s0", "ROO_s1", "ROO_s2", "ROO_s3", "ROO_s4", "ROO_s5", "ROO_s6", "AWC_TOP_s1", "AWC_TOP_s2", "AWC_TOP_s3", "AWC_TOP_s4", "AWC_TOP_s5", "VS_s1", "VS_s2", "VS_s3", "VS_s4", "VS_s5", "yield_level", "yield_response"],
+    "units_region_na": 0,
+    "units_several_groups": 0
+  },
+  "verification": {
+    "design_units": 64130,
+    "max_rel_diff": 4.10782519111308e-15,
+    "rule": "rebuild on the fit's units == design X_mat (non-finite -> 0) on every design unit, 1e-6 relative"
+  },
+  "fallback": {
+    "OC_TOP": {
+      "rule": "zero row (zero-sum block: utility contribution 0)",
+      "units": 14835
+    },
+    "ROO": {
+      "rule": "zero row (zero-sum block: utility contribution 0)",
+      "units": 14835
+    },
+    "AWC_TOP": {
+      "rule": "zero row (zero-sum block: utility contribution 0)",
+      "units": 14835
+    },
+    "VS": {
+      "rule": "zero row (zero-sum block: utility contribution 0)",
+      "units": 14835
+    },
+    "Elevation": {
+      "rule": "design mean over design rows with data",
+      "value": 343.374234436554,
+      "design_rows_used": 64130,
+      "units": 258
+    },
+    "CISI": {
+      "rule": "design mean over design rows with data",
+      "value": 0.0358075897851555,
+      "design_rows_used": 64130,
+      "units": 10331
+    },
+    "Growing_Degree_Days_gdd5": {
+      "rule": "design mean over design rows with data",
+      "value": 2170.26119464339,
+      "design_rows_used": 64130,
+      "units": 52
+    },
+    "log1p_GDP": {
+      "rule": "design mean over design rows with data",
+      "value": 16.6070703433196,
+      "design_rows_used": 62456,
+      "units": 11725
+    },
+    "GHM_HI": {
+      "rule": "design mean over design rows with data",
+      "value": 0.0572883040316151,
+      "design_rows_used": 64130,
+      "units": 13666
+    },
+    "GHM_TI": {
+      "rule": "design mean over design rows with data",
+      "value": 0.126558461929867,
+      "design_rows_used": 64130,
+      "units": 13666
+    },
+    "yield_level": {
+      "rule": "design mean over design rows with data",
+      "value": 0.703343390130598,
+      "design_rows_used": 58650,
+      "units": 3055
+    },
+    "yield_response": {
+      "rule": "design mean over design rows with data",
+      "value": 0.508874035716297,
+      "design_rows_used": 58650,
+      "units": 3055
+    }
+  },
+  "extrapolation": {
+    "units_outside_range": 880,
+    "by_column": {
+      "Slope_rad": 367,
+      "Elevation": 2,
+      "Aspect_cos_mean": 1,
+      "Aspect_sin_mean": 0,
+      "allPA_share": 0,
+      "CISI": 0,
+      "Growing_Degree_Days_gdd5": 292,
+      "Precipitation_Seasonality_bio15": 167,
+      "Annual_Precipitation_bio12": 190,
+      "spei48": 0,
+      "log1p_Pop": 0,
+      "log1p_GDP": 0,
+      "GHM_HI": 0,
+      "GHM_TI": 2,
+      "yield_level": 0,
+      "yield_response": 0
+    }
+  }
+}

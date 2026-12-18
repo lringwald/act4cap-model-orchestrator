@@ -57,7 +57,8 @@ if (!dir.exists(GAMBLE_HOME)) stop("GAMBLE_HOME not found: ", GAMBLE_HOME)
 resolve <- function(pattern, regex = FALSE) {
   for (r in DATA_ROOTS) {
     hit <- if (regex) { f <- list.files(r, pattern = pattern, full.names = TRUE)
-                        if (length(f)) f[order(file.mtime(f), decreasing = TRUE)][1] else character(0)
+                        # newest by NAME (vintage order, project convention), not by modification time
+                        if (length(f)) sort(f, decreasing = TRUE, method = "radix")[1] else character(0)
            } else { p <- file.path(r, pattern); if (file.exists(p)) p else character(0) }
     if (length(hit)) return(hit)
   }
@@ -65,7 +66,7 @@ resolve <- function(pattern, regex = FALSE) {
 }
 NEEDED <- list(
   master_parquet = list("prior_model_1km_master_inputs.parquet", FALSE, TRUE),
-  mapping        = list("^one_kmID_master_mapping_.*\\.parquet$", TRUE,  TRUE),
+  mapping        = list("^one_kmID_master_mapping_[0-9]{4}-[0-9]{2}-[0-9]{2}[a-z]?\\.parquet$", TRUE,  TRUE),   # = GRID_MAPPING_PATTERN (grid_mapping.R)
   lum_2000       = list("LUM_fit_with_energy_levels_and_new_FM_2000.rds", FALSE, TRUE),
   lum_2010       = list("LUM_fit_with_energy_levels_and_new_FM_2010.rds", FALSE, TRUE),
   lum_2018       = list("LUM_fit_with_energy_levels_and_new_FM_2018.rds", FALSE, TRUE),
@@ -128,15 +129,15 @@ if (length(.ghost)) {
 
 # ---- 2. pixel design: rebuild from the 1km rasters, or reuse a dump ----------------------
 BRANCH_ENV <- switch(BRANCH,
-  # GLOBIOM_subclass is the CURATED single class column (gamble-core/aux_files mapping). It is a
+  # LAMASUS_GLOBIOM is the CURATED single class column (the one LUM legend table, data/aux_files/). It is a
   # faithful upgrade of "GLOBIOM_UNFCCC,GLOBIOM_mngmt", not a different scheme: all 54 managed rows
-  # reproduce their old composed name EXACTLY (asserted in build_globiom_subclass.R); it only resolves
+  # reproduce their old composed name EXACTLY (asserted in scripts/core/legend_history/build_globiom_subclass.R); it only resolves
   # the Natural_unmanaged catch-all, and it carries the hand-curated nest column. Set
   # NCUT_CLASS_COLS="GLOBIOM_UNFCCC,GLOBIOM_mngmt" to rebuild the historical 19-class design.
-  GLOBIOM = c(DRIVER_CLASS_COLS = Sys.getenv("NCUT_CLASS_COLS", "GLOBIOM_subclass"),
+  GLOBIOM = c(DRIVER_CLASS_COLS = Sys.getenv("NCUT_CLASS_COLS", "LAMASUS_GLOBIOM"),
               DRIVER_LUM_LINEAGE = "globiom", DRIVER_INCLUDE_ORGANIC = "TRUE"),
-  AGMIP   = c(DRIVER_CLASS_COLS = "AgMIP_label", DRIVER_DO_CROP_SPLIT = "TRUE",
-              DRIVER_LUM_LINEAGE = "globiom", DRIVER_INCLUDE_ORGANIC = "TRUE"),
+  AGMIP   = c(DRIVER_CLASS_COLS = "AGMIP",   # coarse AgMIP codes, no crop split (2026-11-26); the old DRIVER_DO_CROP_SPLIT was never read (driver reads DRIVER_CROP_SPLIT)
+              DRIVER_LUM_LINEAGE = "globiom", DRIVER_INCLUDE_ORGANIC = "FALSE"),   # no organic split for AgMIP (user 2026-11-26)
   BIOCLIMA= c(DRIVER_CLASS_COLS = "BIOCLIMA3_LU,BIOCLIMA3_mngmt", DRIVER_LUM_LINEAGE = "bioclima",
               DRIVER_INCLUDE_ORGANIC = "FALSE"),
   stop("unknown branch: ", BRANCH))
@@ -154,6 +155,9 @@ if (FROM_SCRATCH || !file.exists(inputs_rds)) {
     file.symlink(normalizePath(p), dest) }
   cat(sprintf("   staged %d input(s) -> %s\n", length(list.files(stage, recursive = TRUE)), stage))
 
+  # NCUT_CLASS_COLS (set by scripts/gamble_core/gamble_model_run.R from the project spec) wins over the
+  # branch default for EVERY branch, so pipelines/<PROJECT>/project_spec.yaml decides the legend column.
+  if (nzchar(Sys.getenv("NCUT_CLASS_COLS"))) BRANCH_ENV[["DRIVER_CLASS_COLS"]] <- Sys.getenv("NCUT_CLASS_COLS")
   env <- c(BRANCH_ENV,
            GAMBLE_GRIDWORK_DIR = normalizePath(stage),
            DRIVER_DUMP_INPUTS = "TRUE", DRIVER_DUMP_EXIT = "TRUE",

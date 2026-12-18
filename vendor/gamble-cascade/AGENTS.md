@@ -6,3 +6,4 @@
 - GAMBLE–CASCADE Project Architecture: see `.agents/rules/gamble-cascade-project.md` (activated via model decision).
 - Spatial Data Processing & Downscaling Rulebook: see `.agents/rules/spatial-downscaling.md` (activated via model decision).
 - Statistical & Econometric Modeling Guidelines: see `.agents/rules/statistical-modeling.md` (activated via model decision).
+- Reporting & Publication Rulebook: see `.agents/rules/reporting-publication.md` (activated via model decision).

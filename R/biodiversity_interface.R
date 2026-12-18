@@ -51,6 +51,44 @@ ensure_act4cap_biodiversity_pkg <- function(bio_dir = 'vendor/ACT4CAPbiodiversit
   stop(sprintf("ACT4CAPbiodiversity package directory not found or missing DESCRIPTION: '%s'.", as.character(bio_dir)), call. = FALSE)
 }
 
+# Collapse the per-(cell, country) biodiversity table to one row per (cell, year) for rasters.
+# Follows ACT4CAPbiodiversity's own definitions (biodiversity_calculation.R):
+#   bii_score      = sum(area * BII) / sum(area)      -> area-weighted mean over the country parts (weight total_area_km2)
+#   bii_score_prod = sum(pot_npp * BII) / sum(pot_npp) -> pot_npp is area x a per-cell constant, so also area-weighted
+#   committed_extinctions, areas                       -> summed
+#   csar_intactness = max(1 - extinctions, 0)          -> recomputed from the summed extinctions
+# Deltas between periods are recomputed on the collapsed values. Checks that areas and extinctions are conserved.
+collapse_bio_cells_to_ns <- function(cell_bio) {
+  wmean <- function(x, w) { ok <- !is.na(x) & !is.na(w) & w > 0; if (any(ok)) sum(x[ok] * w[ok]) / sum(w[ok]) else NA_real_ }
+  sum_na <- function(x) if (all(is.na(x))) NA_real_ else sum(x, na.rm = TRUE)
+  ext <- intersect(c('total_area_km2', 'abn_crplnd_km2', 'abn_grslnd_km2', 'abn_mngfor_km2', 'total_abandoned_km2', 'restored_km2'),
+                   names(cell_bio))
+  out <- cell_bio[, c(
+    list(n_regions = .N,
+         bii_score      = wmean(bii_score, total_area_km2),
+         bii_score_prod = wmean(bii_score_prod, total_area_km2),
+         committed_extinctions = sum_na(committed_extinctions)),
+    lapply(.SD, function(x) sum(x, na.rm = TRUE))
+  ), by = .(ns, year), .SDcols = ext]
+  out[, csar_intactness := fifelse(is.na(committed_extinctions), NA_real_, pmax(1 - committed_extinctions, 0))]
+  for (v in c(ext, 'committed_extinctions')) {
+    a <- sum(cell_bio[[v]], na.rm = TRUE); b <- sum(out[[v]], na.rm = TRUE)
+    if (abs(a - b) > 1e-6 * max(1, abs(a)))
+      stop(sprintf("collapse_bio_cells_to_ns: %s not conserved (%.6g before, %.6g after)", v, a, b), call. = FALSE)
+  }
+  setorder(out, ns, year)
+  out[, `:=`(bio_delta_bii         = bii_score - data.table::shift(bii_score),
+             bio_delta_bii_prod    = bii_score_prod - data.table::shift(bii_score_prod),
+             bio_delta_extinctions = committed_extinctions - data.table::shift(committed_extinctions),
+             bio_delta_csar        = csar_intactness - data.table::shift(csar_intactness)), by = ns]
+  first <- out[, .I[1L], by = ns]$V1
+  for (d in c('bio_delta_bii', 'bio_delta_bii_prod', 'bio_delta_extinctions', 'bio_delta_csar'))
+    set(out, i = first[is.na(out[[d]][first])], j = d, value = 0)
+  n_border <- uniqueN(out[n_regions > 1L, ns])
+  if (n_border > 0) cli::cli_alert_info('Collapsed {n_border} cells shared by several countries to one raster value each.')
+  out[]
+}
+
 run_act4cap_biodiversity_postprocess <- function(model,
                                                  scenario,
                                                  downscale_outputs,
@@ -96,7 +134,15 @@ run_act4cap_biodiversity_postprocess <- function(model,
 
   # Check if outputs already exist (unless force = TRUE or downscaling was freshly recomputed)
   upstream_fresh <- identical(downscale_outputs$cached, FALSE)
-  if (!force && !upstream_fresh && file.exists(bii_csv) && file.exists(csar_csv) && file.exists(target_cell_parquet)) {
+  # A stage is complete only when its composite RDS exists: it is written last, after the summaries, the cell parquet
+  # and every raster, and lists the rasters. A run that failed part-way (job 22770: CSVs and parquet written, rasters
+  # failed) leaves no RDS and is recomputed instead of being reused as complete.
+  stage_complete <- function() {
+    if (!all(file.exists(c(bii_csv, csar_csv, target_cell_parquet, composite_rds)))) return(FALSE)
+    rs <- tryCatch(readRDS(composite_rds)$rasters, error = function(e) NULL)
+    length(rs) > 0 && all(file.exists(rs))
+  }
+  if (!force && !upstream_fresh && stage_complete()) {
     cli_alert_success('Reusing existing Biodiversity Link outputs in {basename(bio_out_dir)} [FORCE=0]')
     return(list(
       status         = 'completed',
@@ -108,6 +154,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
       cell_parquet   = target_cell_parquet,
       cell_csv       = target_cell_parquet,
       composite_rds  = composite_rds,
+      rasters        = readRDS(composite_rds)$rasters,
       bio_dir        = bio_out_dir,
       tag            = fn$tag,
       cached         = TRUE
@@ -160,11 +207,9 @@ run_act4cap_biodiversity_postprocess <- function(model,
   }
 
   # Master grid parquet for SimUID -> EEA_<res>ID spatial aggregation
-  master_map_file <- find_master_grid_parquet(gamble_dir)
-  if (is.null(master_map_file) || !file.exists(master_map_file)) {
-    stop('Master Grid mapping parquet (one_kmID_master_mapping_*.parquet) not found; required by ACT4CAPbiodiversity::get_biodiversity().', call. = FALSE)
-  }
-  cli_alert_success('Resolved Master Grid mapping parquet: {basename(master_map_file)}')
+  # The same 1 km master mapping the downscaling run used (its sources_metadata.csv); stops if it is not available
+  master_map_file <- resolve_run_grid_mapping(downscale_outputs$lu_file, gamble_dir)
+  cli_alert_success('Master grid mapping of the downscaling run: {basename(master_map_file)}')
 
   if (!has_pkg) {
     stop(sprintf(
@@ -227,6 +272,19 @@ run_act4cap_biodiversity_postprocess <- function(model,
   }
 
   cli_alert_info('Processing {nrow(luc_dt)} land-use transition records through ACT4CAPbiodiversity...')
+
+  # Every land class of the transitions must be in the package's AgMIP crosswalk (agmip_lc_class): a class missing there
+  # gets no BII/cSAR coefficient and its area drops out without notice. MAGNET's 2026-12 outputs carry OLD|FOR and
+  # *_other classes (about 1.18 million km2 of transitions into them in full_magnet_dec); how to classify them is open.
+  lc_cw <- local({ e <- new.env(); utils::data("agmip_lc_class", package = "ACT4CAPbiodiversity", envir = e); e$agmip_lc_class$LC })
+  unmapped <- luc_dt[!(from_class %in% lc_cw) | !(to_class %in% lc_cw)]
+  if (nrow(unmapped) > 0) {
+    um <- unique(c(setdiff(unmapped$from_class, lc_cw), setdiff(unmapped$to_class, lc_cw)))
+    km2 <- vapply(um, function(cl) sum(luc_dt[to_class == cl, value]), numeric(1))
+    stop(sprintf(
+      "Land classes of %s (%s) missing from the ACT4CAPbiodiversity AgMIP crosswalk (agmip_lc_class): %s. Their area would get no BII/cSAR coefficient. Add them to the crosswalk (a classification decision) before running biodiversity.",
+      toupper(model), scenario, paste(sprintf("%s (%.0f km2 into)", um, km2), collapse = ", ")), call. = FALSE)
+  }
 
   # 3. Derive Abandonment, Restoration, and Age Cohorts via get_abdlnd()
   abn_lu_dt <- tryCatch({
@@ -392,15 +450,19 @@ run_act4cap_biodiversity_postprocess <- function(model,
     'bio_delta_bii',
     'bio_delta_extinctions'
   )
-  avail_raster_cols <- intersect(raster_cols, names(cell_bio))
+  # One raster cell = one 10 km cell, but cell_bio has one row per (cell, country): a cell on a border has one row
+  # per country (the start map is built per ns x Ns_reg). Collapse to the cell before rasterising (this caused the
+  # "Duplicate grid cell IDs" stop of job 22770). The per-country rows stay in the cell parquet.
+  cell_bio_ns <- collapse_bio_cells_to_ns(cell_bio)
+  avail_raster_cols <- intersect(raster_cols, names(cell_bio_ns))
 
   tifs <- export_indicators_to_geotiff(
-    cell_dt = cell_bio,
+    cell_dt = cell_bio_ns,
     indicator_cols = avail_raster_cols,
     out_dir = bio_out_dir,
     prefix = raster_prefix,
     resolution = resolution,
-    gamble_dir = gamble_dir
+    mapping_file = master_map_file
   )
 
   # 9. Save Composite Metadata RDS
@@ -420,7 +482,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
       tag               = fn$tag,
       bio_dir           = bio_dir,
       has_act4cap_pkg   = has_pkg,
-      has_master_map    = !is.null(master_map_file)
+      master_mapping    = master_map_file
     )
   ), composite_rds)
 

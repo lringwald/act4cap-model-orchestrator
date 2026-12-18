@@ -16,18 +16,39 @@ suppressPackageStartupMessages({
   library(cli)
 })
 
+# Start-map permanent crops (km2 -> 1000 ha) for the given regions. A region missing from the start map is
+# reported and gets none: such regions are outside the harmonized area and are dropped there.
+.start_map_prm_1000ha <- function(start_map_prm, regions, model_lower, area_conv_factor) {
+  if (is.null(start_map_prm) || !nrow(start_map_prm) || !all(c("Ns_reg", "prm_base_km2") %in% names(start_map_prm))) {
+    stop(sprintf("%s: permanent crops come from the start map (agmip_class_sources.csv) but start_map_prm is missing.",
+                 toupper(model_lower)), call. = FALSE)
+  }
+  out <- data.table(Ns_reg = toupper(regions))
+  out <- merge(out, data.table(Ns_reg = toupper(start_map_prm$Ns_reg), prm_base_1000ha = start_map_prm$prm_base_km2 / area_conv_factor),
+               by = "Ns_reg", all.x = TRUE)
+  miss <- out[is.na(prm_base_1000ha), Ns_reg]
+  if (length(miss)) message(sprintf(">>> [AgMIP] %s: no start-map CRP|PRM for region(s) outside the start map (none held): %s",
+                                    toupper(model_lower), paste(miss, collapse = ", ")))
+  out[is.na(prm_base_1000ha), prm_base_1000ha := 0]
+  out
+}
+
 #' Calculate Endogenous Cropping Intensity & Physical Crop Targets
 #' @param dt data.table containing normalized macro-model variables
 #' @param model_name Character, e.g. "globiom", "capri", "image", "magnet", "clumondo"
 #' @param lu_map data.table of LU class mapping
 #' @param phys_cropland_dt Optional data.table with precomputed physical cropland per region/scenario/year
 #' @param area_conv_factor Numeric conversion factor from 1000 ha to km2 (default: 10)
+#' @param start_map_prm data.table (Ns_reg, prm_base_km2): start-map permanent crops of this run
+#'   (start_map_static_classes). Required for models whose permanent crops come from the start map
+#'   (GLOBIOM, MAGNET; agmip_class_sources.csv).
 #' @return List with:
 #'   - crop_physical_targets: data.table of physical crop targets in km2 for LUC targets
 #'   - ci_summary: data.table of CI ratios and residual CRP|OTH areas
 #'   - crop_physical_yields: data.table of calibrated physical yields
 #' @export
-calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_cropland_dt = NULL, area_conv_factor = 10) {
+calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_cropland_dt = NULL, area_conv_factor = 10,
+                                               start_map_prm = NULL) {
   model_lower <- tolower(model_name)
   
   # CLUMONDO does not simulate crop activities; returns empty crop targets (stays Level 2)
@@ -145,16 +166,26 @@ calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_crop
     phys_ara[, phys_ara_1000ha := phys_ara_1000ha + ecp_1000ha]
     phys_ara[, ecp_1000ha := NULL]
   } else if (model_lower == "magnet") {
-    # In MAGNET, land$crp is total cropland. Subtract permanent crop area to obtain arable envelope.
+    # MAGNET land$crp is total cropland. Permanent crops are held at the start map (user decision 2026-12-11);
+    # where MAGNET's fruit + nut area is larger, that area is used. Arable = crp - permanent.
     p_tot <- dt[variable == "land" & item == "crp", .(crp_tot_1000ha = sum(value, na.rm = TRUE)),
-                by = .(model = tolower(model), region, country, Ns_reg = ns_reg, scenario, year = as.integer(year))]
-    p_prm <- crop_harv[is_permanent == TRUE, .(phys_prm_1000ha = sum(harv_area_1000ha)),
-                       by = .(model = tolower(model), region, country, Ns_reg, scenario, year = as.integer(year))]
-    phys_ara <- merge(p_tot, p_prm, by = c("model", "region", "country", "Ns_reg", "scenario", "year"), all.x = TRUE)
-    phys_ara[is.na(phys_prm_1000ha), phys_prm_1000ha := 0]
-    phys_ara[, phys_ara_1000ha := pmax(crp_tot_1000ha - phys_prm_1000ha, 0)]
-    phys_ara[, crp_tot_1000ha := NULL]
-    phys_ara[, phys_prm_1000ha := NULL]
+                by = .(model = tolower(model), region, country, Ns_reg = toupper(ns_reg), scenario, year = as.integer(year))]
+    p_fn <- crop_harv[is_permanent == TRUE, .(fn_1000ha = sum(harv_area_1000ha)),
+                      by = .(model = tolower(model), Ns_reg = toupper(Ns_reg), scenario, year = as.integer(year))]
+    sm_prm <- .start_map_prm_1000ha(start_map_prm, unique(p_tot$Ns_reg), model_lower, area_conv_factor)
+    magnet_prm_held <- merge(merge(p_tot, p_fn, by = c("model", "Ns_reg", "scenario", "year"), all.x = TRUE),
+                             sm_prm, by = "Ns_reg", all.x = TRUE)
+    magnet_prm_held[is.na(fn_1000ha), fn_1000ha := 0]
+    magnet_prm_held[, prm_held_1000ha := pmax(prm_base_1000ha, fn_1000ha)]
+    n_fn <- magnet_prm_held[fn_1000ha > prm_base_1000ha + 1e-6, uniqueN(Ns_reg)]
+    if (n_fn > 0) cli_alert_info("MAGNET fruit + nut area exceeds start-map CRP|PRM in {n_fn} region(s): {paste(unique(magnet_prm_held[fn_1000ha > prm_base_1000ha + 1e-6, Ns_reg]), collapse = ', ')}; the model area is used there.")
+    bad_ara <- magnet_prm_held[crp_tot_1000ha < prm_held_1000ha - 1e-6]
+    if (nrow(bad_ara) > 0) {
+      warning(sprintf("MAGNET: land:crp is smaller than the held permanent crops in %d case(s), e.g. %s %s %s; arable set to 0 there.",
+                      nrow(bad_ara), bad_ara$Ns_reg[1], bad_ara$scenario[1], bad_ara$year[1]), call. = FALSE)
+    }
+    phys_ara <- magnet_prm_held[, .(model, region, country, Ns_reg, scenario, year,
+                                    phys_ara_1000ha = pmax(crp_tot_1000ha - prm_held_1000ha, 0))]
   } else {
     # GLOBIOM / models without explicit permanent crops:
     # Subtract baseline permanent crops from raw start map to isolate arable envelope.
@@ -162,18 +193,20 @@ calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_crop
       crp_tot_1000ha = sum(value, na.rm = TRUE)
     ), by = .(model = tolower(model), region, country, Ns_reg = ns_reg, scenario, year = as.integer(year))]
     
-    aux_prm_file <- "data/aux_files/agmip_start_map_cropland_baseline.csv"
-    if (file.exists(aux_prm_file) && nrow(crop_harv[is_permanent == TRUE]) == 0) {
-      prm_baseline <- fread(aux_prm_file)
-      prm_baseline[, Ns_reg_upper := toupper(Ns_reg)]
-      prm_baseline[, prm_base_1000ha := prm_base_km2 / area_conv_factor]
-      
-      phys_ara <- merge(crp_tot, prm_baseline[, .(Ns_reg_upper, prm_base_1000ha)],
+    if (nrow(crop_harv[is_permanent == TRUE]) == 0) {
+      # Permanent crops held at the start map of this run (user decision 2026-12-11)
+      prm_baseline <- .start_map_prm_1000ha(start_map_prm, unique(toupper(crp_tot$Ns_reg)), model_lower, area_conv_factor)
+      prm_baseline[, Ns_reg_upper := Ns_reg]
+      phys_ara <- merge(crp_tot[, Ns_reg := toupper(Ns_reg)], prm_baseline[, .(Ns_reg_upper, prm_base_1000ha)],
                         by.x = "Ns_reg", by.y = "Ns_reg_upper", all.x = TRUE)
-      phys_ara[is.na(prm_base_1000ha), prm_base_1000ha := 0]
+      bad_ara <- phys_ara[crp_tot_1000ha < prm_base_1000ha - 1e-6]
+      if (nrow(bad_ara) > 0) {
+        warning(sprintf("%s: land:crp is smaller than start-map CRP|PRM in %d case(s), e.g. %s %s %s; arable set to 0 there.",
+                        toupper(model_lower), nrow(bad_ara), bad_ara$Ns_reg[1], bad_ara$scenario[1], bad_ara$year[1]), call. = FALSE)
+      }
       phys_ara[, phys_ara_1000ha := pmax(crp_tot_1000ha - prm_base_1000ha, 0)]
       phys_ara[, crp_tot_1000ha := NULL]
-      cli_alert_info("Differentiated {toupper(model_lower)} cropland into arable and permanent using baseline start map ({round(sum(prm_baseline$prm_base_km2)/area_conv_factor, 1)} kha static CRP|PRM).")
+      cli_alert_info("Differentiated {toupper(model_lower)} cropland into arable and permanent using the start map ({round(sum(prm_baseline$prm_base_1000ha), 1)} kha static CRP|PRM).")
     } else {
       phys_ara <- crp_tot[, .(model, region, country, Ns_reg, scenario, year, phys_ara_1000ha = crp_tot_1000ha)]
     }
@@ -262,7 +295,15 @@ calculate_agmip_cropping_intensity <- function(dt, model_name, lu_map, phys_crop
     crop_phys_prm[, phys_area_1000ha := harv_area_1000ha]
     crop_phys_prm[, crop_clean := fifelse(crop == "VFN|FRU", "CRP|PRM|FRU",
                                   fifelse(crop == "VFN|NUT", "CRP|PRM|NUT", "CRP|PRM"))]
-  } else if (exists("prm_baseline") && nrow(prm_baseline) > 0) {
+    if (exists("magnet_prm_held", inherits = FALSE)) {
+      # MAGNET: start-map permanent crops not covered by fruit + nuts
+      prm_rest <- magnet_prm_held[prm_held_1000ha - fn_1000ha > 1e-6, .(
+        model, region, country, Ns_reg, scenario = tolower(scenario), year, crop = "CRP|PRM|OTH",
+        harv_area_1000ha = prm_held_1000ha - fn_1000ha, ci = 1.0, phys_ara_1000ha = 0,
+        phys_area_1000ha = prm_held_1000ha - fn_1000ha, is_permanent = TRUE, crop_clean = "CRP|PRM|OTH")]
+      crop_phys_prm <- rbindlist(list(crop_phys_prm, prm_rest), use.names = TRUE, fill = TRUE)
+    }
+  } else if (exists("prm_baseline", inherits = FALSE) && nrow(prm_baseline) > 0) {
     # Generate static CRP|PRM records across all scenarios and years from baseline start map
     grid_scen_year <- unique(ci_dt[, .(model, region, country, Ns_reg, scenario, year)])
     crop_phys_prm <- merge(grid_scen_year, prm_baseline[, .(Ns_reg_upper, prm_base_1000ha)],

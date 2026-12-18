@@ -598,7 +598,7 @@ run_act4cap_swat_postprocess <- function(model,
     out_dir = swat_out_dir,
     prefix = raster_prefix,
     resolution = resolution,
-    gamble_dir = gamble_dir
+    mapping_file = resolve_run_grid_mapping(downscale_outputs$lu_file, gamble_dir)
   )
 
   safe_saveRDS(list(

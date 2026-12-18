@@ -13,3 +13,9 @@ data/raw/
 *.tif
 *.parquet
 *.qs
+# The vendored gamble-cascade keeps its data files as Git LFS pointers (placed from the work drive at run time,
+# tools/place_lfs_data.py); its pointer files must reach the image whatever their extension.
+!vendor/gamble-cascade/**/*.parquet
+!vendor/gamble-cascade/**/*.tif
+!vendor/gamble-cascade/**/*.qs
+!vendor/gamble-cascade/**/*.RData

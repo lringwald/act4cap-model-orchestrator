@@ -96,76 +96,34 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
            "$WORK_DIR/99_archive" \
            "$WORK_DIR/logs"
 
-  # Sync or source gamble-cascade and its submodules (cascade-core, gamble-core)
+  # gamble-cascade: only the copy vendored in the image (vendor/gamble-cascade, one upstream commit plus its
+  # cascade-core pin, VENDOR_PROVENANCE.json). No clone of a moving branch, no fallback to another copy.
   GAMBLE_TARGET="$WORK_DIR/01_interimmodel/gamble-cascade"
-  SNAPSHOT_MODE="${CASCADE_ENGINE_SOURCE:-live}"
-  if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ] || [ "$SNAPSHOT_MODE" = "vendored" ]; then
-    echo ">>> Provisioning gamble-cascade ($SNAPSHOT_MODE) and engine submodules in /tmp/gamble-cascade-live..."
-    rm -rf /tmp/gamble-cascade-live 2>/dev/null || true
-    mkdir -p /tmp/gamble-cascade-live
-    PROV_SRC="unknown"
-    if [ -d "/app/vendor/gamble-cascade" ]; then
-      cp -rf /app/vendor/gamble-cascade/. /tmp/gamble-cascade-live/
-      VENDOR_SHA="$(git -C /app/vendor/gamble-cascade rev-parse --short HEAD 2>/dev/null || echo vendored)"
-      PROV_SRC="container_vendor:${VENDOR_SHA}"
-      echo ">>> Seeded /tmp/gamble-cascade-live from container image (/app/vendor/gamble-cascade, ${VENDOR_SHA})"
-    elif [ -d "$GAMBLE_TARGET/pipelines" ] || [ -d "$GAMBLE_TARGET/scripts" ]; then
-      cp -rf "$GAMBLE_TARGET/pipelines" "$GAMBLE_TARGET/scripts" /tmp/gamble-cascade-live/ 2>/dev/null || true
-      PROV_SRC="shared_workspace:${GAMBLE_TARGET}"
-      echo ">>> Seeded /tmp/gamble-cascade-live scripts from shared workspace ($GAMBLE_TARGET)"
-    fi
-    # Refresh from GitHub only in live/freeze mode (never in vendored mode); replace cleanly without dirty overlay
-    if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ]; then
-      if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --recursive https://github.com/lringwald/gamble-cascade.git /tmp/gamble-cascade-git; then
-        GIT_SHA="$(git -C /tmp/gamble-cascade-git rev-parse --short HEAD 2>/dev/null || echo live)"
-        rm -rf /tmp/gamble-cascade-live
-        mv /tmp/gamble-cascade-git /tmp/gamble-cascade-live
-        PROV_SRC="github_live:${GIT_SHA}"
-        echo ">>> Refreshed /tmp/gamble-cascade-live from live GitHub repository (${GIT_SHA})"
-      else
-        rm -rf /tmp/gamble-cascade-git 2>/dev/null || true
-        echo ">>> WARNING: GitHub clone of gamble-cascade failed; falling back to pinned container copy (${PROV_SRC})" >&2
-      fi
-    fi
-    printf '%s\n' "$PROV_SRC" > /tmp/gamble-cascade-live/.resolved_provenance
-    if [ -f "/tmp/gamble-cascade-live/pipelines/AGMIP/run_downscaling.R" ]; then
-      mkdir -p /tmp/gamble-cascade-live/data/intermediate
-      if [ -d "$GAMBLE_TARGET/data" ]; then
-        for d_sub in "$GAMBLE_TARGET/data"/*; do
-          [ -e "$d_sub" ] || continue
-          b_sub="$(basename "$d_sub")"
-          if [ "$b_sub" = "intermediate" ]; then
-            # Symlink existing cached .rds/.qs files into local writable /tmp/gamble-cascade-live/data/intermediate
-            for f_int in "$d_sub"/*; do
-              [ -e "$f_int" ] || continue
-              ln -sf "$f_int" "/tmp/gamble-cascade-live/data/intermediate/$(basename "$f_int")" 2>/dev/null || true
-            done
-          else
-            rm -rf "/tmp/gamble-cascade-live/data/$b_sub" 2>/dev/null || true
-            ln -s "$d_sub" "/tmp/gamble-cascade-live/data/$b_sub"
-          fi
-        done
-      fi
-      export CASCADING_GAMBLE_DIR="/tmp/gamble-cascade-live"
-      echo ">>> Activated gamble-cascade in /tmp/gamble-cascade-live (provenance=${PROV_SRC}, linked data from $GAMBLE_TARGET/data)"
-    else
-      echo "ERROR: Could not provision /tmp/gamble-cascade-live (pipelines/AGMIP/run_downscaling.R missing)." >&2
-      exit 1
-    fi
-  elif [[ "$SNAPSHOT_MODE" == snapshot:* ]]; then
-    SNAP_NAME="${SNAPSHOT_MODE#snapshot:}"
-    SNAP_DIR="$WORK_DIR/01_interimmodel/snapshots/$SNAP_NAME"
-    if [ -d "$SNAP_DIR" ]; then
-      echo ">>> [Reproducibility] Activating frozen snapshot: $SNAP_DIR"
-      export CASCADING_GAMBLE_DIR="$SNAP_DIR"
-    else
-      echo "ERROR: Requested snapshot '$SNAP_NAME' not found in $WORK_DIR/01_interimmodel/snapshots/." >&2
-      exit 1
-    fi
-  else
-    echo "ERROR: Unknown CASCADE_ENGINE_SOURCE '$SNAPSHOT_MODE'." >&2
+  SNAPSHOT_MODE="${CASCADE_ENGINE_SOURCE:-vendored}"
+  if [ "$SNAPSHOT_MODE" != "vendored" ]; then
+    echo "ERROR: CASCADE_ENGINE_SOURCE='$SNAPSHOT_MODE' is not supported; only 'vendored' (the gamble-cascade commit in the image) is." >&2
     exit 1
   fi
+  if [ ! -f /app/vendor/gamble-cascade/VENDOR_PROVENANCE.json ] || [ ! -f /app/vendor/gamble-cascade/pipelines/AGMIP/run_downscaling.R ]; then
+    echo "ERROR: /app/vendor/gamble-cascade is missing or has no VENDOR_PROVENANCE.json." >&2
+    exit 1
+  fi
+  rm -rf /tmp/gamble-cascade-live
+  mkdir -p /tmp/gamble-cascade-live
+  cp -a /app/vendor/gamble-cascade/. /tmp/gamble-cascade-live/
+  GC_COMMIT="$(python3 -c 'import json;print(json.load(open("/app/vendor/gamble-cascade/VENDOR_PROVENANCE.json"))["gamble_cascade_commit"])')"
+  printf 'vendored:%s\n' "$GC_COMMIT" > /tmp/gamble-cascade-live/.resolved_provenance
+  echo ">>> gamble-cascade: vendored commit ${GC_COMMIT}"
+  # Large data files are Git LFS pointers in the bundle; place the pinned contents from the work drive
+  # (sha256 checked against each pointer; a mismatch stops the job, a missing file stays a pointer).
+  if ! python3 /app/tools/place_lfs_data.py "$GAMBLE_TARGET/data" /tmp/gamble-cascade-live/data \
+        /tmp/gamble-cascade-live/.lfs_placement.json; then
+    echo "ERROR: data on $GAMBLE_TARGET/data does not match the vendored gamble-cascade commit ${GC_COMMIT}." >&2
+    exit 1
+  fi
+  # Intermediates are never shared between jobs: each job computes its own under its output folder.
+  mkdir -p /tmp/gamble-cascade-live/data/intermediate
+  export CASCADING_GAMBLE_DIR="/tmp/gamble-cascade-live"
 
   # Provision act4cap-swatplus scripts in /tmp/swatplus-live when using default/vendored SWATPLUS_DIR
   if [ "$SWATPLUS_DIR" = "vendor/act4cap-swatplus" ] || [ "$SWATPLUS_DIR" = "/app/vendor/act4cap-swatplus" ] || [ "$SWATPLUS_DIR" = "$WORK_DIR/02_postmodels/swatplus" ]; then
@@ -177,18 +135,6 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
       SWAT_SHA="$(cat /app/vendor/act4cap-swatplus/.vendor_commit 2>/dev/null || echo vendored)"
       SWAT_PROV="container_vendor:${SWAT_SHA}"
       echo ">>> Seeded /tmp/swatplus-live from container image (/app/vendor/act4cap-swatplus, ${SWAT_SHA})"
-    fi
-    if [ "$SNAPSHOT_MODE" = "live" ] || [ "$SNAPSHOT_MODE" = "freeze" ]; then
-      if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 https://github.com/lringwald/act4cap-swatplus.git /tmp/swatplus-git; then
-        SWAT_GIT_SHA="$(git -C /tmp/swatplus-git rev-parse --short HEAD 2>/dev/null || echo live)"
-        rm -rf /tmp/swatplus-live
-        mv /tmp/swatplus-git /tmp/swatplus-live
-        SWAT_PROV="github_live:${SWAT_GIT_SHA}"
-        echo ">>> Refreshed /tmp/swatplus-live from live GitHub repository (${SWAT_GIT_SHA})"
-      else
-        rm -rf /tmp/swatplus-git 2>/dev/null || true
-        echo ">>> WARNING: GitHub clone of act4cap-swatplus failed; falling back to pinned container copy (${SWAT_PROV})" >&2
-      fi
     fi
     printf '%s\n' "$SWAT_PROV" > /tmp/swatplus-live/.resolved_provenance
     if [ ! -f "/tmp/swatplus-live/0_run_pipeline.py" ]; then

@@ -40,9 +40,12 @@ if (exists("current_model_cfg") && !is.null(current_model_cfg$agmip_model_name) 
 if (exists("scen_filter") && !is.null(scen_filter)) {
   scens_to_keep <- tolower(unique(c(scen_filter, sub(".*::", "", scen_filter))))
   targets <- targets[scenario %in% scens_to_keep | sub(".*::", "", scenario) %in% scens_to_keep]
-} else if (exists("current_model_cfg") && !is.null(current_model_cfg$base_scen)) {
-  targets <- targets[scenario %in% tolower(current_model_cfg$base_scen) | sub(".*::", "", scenario) %in% tolower(current_model_cfg$base_scen)]
 }
+# scen_filter is NULL only when the run asks for all scenarios (scen_filter = "ALL"): the start map is then
+# harmonized to each scenario's base-year targets, one map per scenario, which the scenario chunks of the
+# downscaling read (process_lu_downscaling.R). It used to fall back to the base scenario only, so every other
+# scenario found no start map.
+message(sprintf(">>> [AgMIP harmonization] Scenarios: %s", paste(sort(unique(targets$scenario)), collapse = ", ")))
 
 # Standardize names
 setnames(targets, old = c("area_km2"), new = c("AgMIP_area_km2"), skip_absent = TRUE)
@@ -125,24 +128,11 @@ for (i in seq_len(nrow(scen_grid))) {
   
   curr_targets <- targets[model == curr_mod & scenario == curr_scn]
   
-  if (exists("current_model_cfg") && !is.null(current_model_cfg$classes_to_harmonize)) {
-    active_classes <- current_model_cfg$classes_to_harmonize
-  } else {
-    aux_dir <- if (exists("paths") && !is.null(paths$aux_files) && dir.exists(paths$aux_files)) paths$aux_files else "data/aux_files"
-    lu_map_file <- file.path(aux_dir, "agmip_lu_class_mapping.csv")
-    if (file.exists(lu_map_file)) {
-      lu_map <- data.table::fread(lu_map_file)
-      active_classes <- unique(toupper(lu_map[tolower(model) == tolower(curr_mod) & is_aggregate == FALSE, agmip_item]))
-      active_classes <- active_classes[!is.na(active_classes) & active_classes != ""]
-    } else {
-      # Fallback to target classes if mapping is not found
-      active_classes <- unique(curr_targets$lu_class)
-    }
-    
-    # Also ensure any classes actually present in the model's targets are active
-    active_classes <- unique(c(active_classes, unique(curr_targets$lu_class)))
-  }
-  active_classes <- unique(c(active_classes, "BUI", "OLD", "ONV"))
+  # Classes = the targets built by compile_agmip_csv_data.R from agmip_class_sources.csv (user decision
+  # 2026-12-11): model classes, start-map classes held at their area (BUI, OLD, FOR|PRIM, held CRP|PRM),
+  # MAGNET's OLD|FOR pool and ONV as the remainder. Held classes have target = start-map area, so the
+  # transition step moves no area out of them.
+  active_classes <- unique(curr_targets$lu_class)
   active_classes <- setdiff(active_classes, c("NLD", "FOR", "CRP"))
 
   # Aggregate targets to the Region level
@@ -163,9 +153,29 @@ for (i in seq_len(nrow(scen_grid))) {
   # Check if a class in the start map is a parent class that has more specific sub-classes in active_classes
   is_parent_class <- temp_join$lu_class %in% c("CRP", "CRP|ARA", "CRP|PRM", "FOR", "NLD") &
     sapply(temp_join$lu_class, function(p) any(startsWith(active_classes, paste0(p, "|"))))
-  temp_join[is.na(AgMIP_area_km2) & !is_parent_class, AgMIP_area_km2 := LUM_area_km2]
+  # Every start-map class has a target (agmip_class_sources.csv; held classes at their map area): a missing one
+  # is an error, not a silent copy of the start map
+  no_tg <- temp_join[is.na(AgMIP_area_km2) & !is_parent_class & LUM_area_km2 > 0]
+  if (nrow(no_tg) > 0) {
+    stop(sprintf("[AgMIP harmonization] %s - %s: start-map class(es) without a target: %s (%.1f km2), e.g. %s.",
+                 curr_mod, curr_scn, paste(unique(no_tg$lu_class), collapse = ", "), sum(no_tg$LUM_area_km2), no_tg$Ns_reg[1]), call. = FALSE)
+  }
   temp_join[is.na(AgMIP_area_km2) & is_parent_class, AgMIP_area_km2 := 0]
   temp_join[is.na(LUM_area_km2), LUM_area_km2 := 0]
+  # The targets add up to the start-map total of each region (ONV is the remainder), or exceed it where the model
+  # needs more land than the map has (compile step: land_shortfall). That excess is absorbed here: the start-map
+  # areas are kept and the extra demand is drawn from the ONV sink, so the model classes are matched pro rata.
+  tot_chk <- temp_join[, .(sm = sum(LUM_area_km2), tg = sum(AgMIP_area_km2)), by = Ns_reg]
+  under <- tot_chk[tg < sm - 1e-6 * pmax(sm, 1)]
+  if (nrow(under) > 0) {
+    stop(sprintf("[AgMIP harmonization] %s - %s: targets add up to less than the start-map area in %d region(s), e.g. %s (start map %.1f, targets %.1f km2).",
+                 curr_mod, curr_scn, nrow(under), under$Ns_reg[1], under$sm[1], under$tg[1]), call. = FALSE)
+  }
+  over <- tot_chk[tg > sm + 1e-6 * pmax(sm, 1)]
+  if (nrow(over) > 0) {
+    message(sprintf(">>> [AgMIP harmonization] %s - %s: targets exceed the start-map area in %d region(s) (%s); matched pro rata to the land there is.",
+                    curr_mod, curr_scn, nrow(over), paste(sprintf("%s +%.0f km2", over$Ns_reg, over$tg - over$sm), collapse = ", ")))
+  }
   
   # Synthetic lu key for transition calculation
   temp_join[, lu := lu_class]
@@ -223,6 +233,16 @@ if (nrow(missing_priors) > 0) {
 }
 
 message(">>> Empirical prior estimated successfully.")
+
+  # Classes held at the start map (user decisions 2026-12-11/12): built-up, pure OLD and primary forest are
+  # never touched. Their targets equal the start map; they also stay out of the numeric clean-up below.
+  held_classes <- intersect(c("BUI", "OLD", "FOR|PRIM"), temp_join$lu_class)
+  held_bad <- temp_join[lu_class %in% held_classes & abs(LUM_area_km2 - AgMIP_area_km2) > 1e-6 * pmax(LUM_area_km2, 1)]
+  if (nrow(held_bad) > 0) {
+    stop(sprintf("[AgMIP harmonization] %s - %s: %s target differs from the start map in %s (%.1f vs %.1f km2); these classes are held.",
+                 curr_mod, curr_scn, held_bad$lu_class[1], held_bad$Ns_reg[1], held_bad$AgMIP_area_km2[1], held_bad$LUM_area_km2[1]), call. = FALSE)
+  }
+  held_ref <- temp_join[lu_class %in% held_classes, .(Ns_reg, lu_class, ref_km2 = LUM_area_km2)]
 
 # Calculate identical area (no change needed)
   temp_join[, value := pmin(LUM_area_km2, AgMIP_area_km2)]
@@ -353,15 +373,27 @@ message(">>> Empirical prior estimated successfully.")
   # ---------------------------------------------------------------
   # 5. Final Numeric Hygiene (Zonal Bilateral Swapping, decimal mode)
   # ---------------------------------------------------------------
-  ds_start_map <- execute_zonal_swaps(dt = ds_start_map,
+  # Held classes bypass the swaps: decimal mode conserves zone area, not class area, and would move a few km2
+  # into or out of BUI / OLD / FOR|PRIM (seen for MAGNET: up to 12 km2 of primary forest in DEU)
+  ds_held <- ds_start_map[lu_class %in% held_classes]
+  ds_start_map <- execute_zonal_swaps(dt = ds_start_map[!lu_class %in% held_classes],
                                       zone_cols = "Ns_reg",
                                       pixel_id_col = "ns",
                                       class_col = "lu_class",
                                       area_col = "area_km2",
                                       threshold = 0.01,
                                       mode = "decimal",
-                                      allowed_classes = active_classes,
+                                      allowed_classes = setdiff(active_classes, held_classes),
                                       pixel_meta_cols = c("Ns_reg", "x_ns", "y_ns"))
+  ds_start_map <- rbindlist(list(ds_start_map, ds_held), use.names = TRUE, fill = TRUE)
+  held_chk <- merge(held_ref, ds_start_map[lu_class %in% held_classes, .(out_km2 = sum(area_km2)), by = .(Ns_reg, lu_class)],
+                    by = c("Ns_reg", "lu_class"), all.x = TRUE)
+  held_chk[is.na(out_km2), out_km2 := 0]
+  held_chk <- held_chk[abs(out_km2 - ref_km2) > 1e-6 * pmax(ref_km2, 1)]
+  if (nrow(held_chk) > 0) {
+    stop(sprintf("[AgMIP harmonization] %s - %s: held class %s changed in %s (%.3f -> %.3f km2).", curr_mod, curr_scn,
+                 held_chk$lu_class[1], held_chk$Ns_reg[1], held_chk$ref_km2[1], held_chk$out_km2[1]), call. = FALSE)
+  }
   
   # Zones that are not harmonized are kept (spatial rulebook, Outside-Model Area), with
   # the same class level as this bundle and endogenous classes relabelled to `_other`.

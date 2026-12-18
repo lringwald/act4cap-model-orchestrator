@@ -1,9 +1,24 @@
 {
-  "cascade_core_commit": "a6474a9b21b96150f1c00775950fc7c44b96c994",
-  "synced_at": "2026-11-11T13:24:06Z",
+  "gamble_cascade_repo": "https://github.com/lringwald/gamble-cascade",
+  "gamble_cascade_commit": "a0688b593c7e7be3fb8f9e274394707f9c0d2f09",
+  "gamble_cascade_ref": "fix/agmip-output-root (PR #21, stacked on #20 and #18; not yet on main)",
+  "paths": [
+    "pipelines/AGMIP/",
+    "scripts/",
+    "external/gamble-predictor/",
+    "data/",
+    "AGENTS.md",
+    "CLAUDE.md"
+  ],
+  "cascade_core_repo": "https://github.com/lringwald/cascade-core",
+  "cascade_core_commit": "ab7fb7c67aa158a9bd970f9a1b4b930a716d23d4",
+  "cascade_core_source": "submodule pin of external/cascade-core at the gamble_cascade_commit (on cascade-core main); installed by the Dockerfile",
   "gamble_core_commit": "1bccdd957c357d7af84f321f810274708854c8bf",
-  "gamble_cascade_commit": "684895769bd821cf07c707593efa39d2e43194a5",
-  "agmip_pipeline_commit": "49449b5b661686e8d6035715701444183e013f70",
-  "agmip_pipeline_paths": ["pipelines/AGMIP/", "scripts/core/grid_mapping.R", "scripts/core/legend_table.R"],
-  "agmip_synced_at": "2026-12-03"
+  "gamble_core_note": "not vendored: the AgMIP pipeline does not use it with AGMIP_PRIOR_SOURCE=none (default); the predictor route reads its fit and design from AGMIP_GAMBLE_PREDICTOR / AGMIP_GAMBLE_DESIGN, checked by sha256 in config.R",
+  "data_note": "data/ holds every file of the commit; Git LFS files are kept as pointers (sha256 + size) and placed from WORK_DIR/01_interimmodel/gamble-cascade/data at run time only when they match (tools/place_lfs_data.py)",
+  "method": "git archive of the commit and of the cascade-core pin with line-ending conversion and LFS smudging off: every file is byte-identical to its upstream blob",
+  "synced_at": "2026-12-18T12:39:38Z",
+  "grid_mapping": "one_kmID_master_mapping_2026-11-27c.parquet",
+  "grid_mapping_sha256": "f8eeb16778398ad4636eb196cc9918b911c9253651ed66e8eefdda227793a033",
+  "grid_mapping_note": "passed to gamble-cascade as AGMIP_GRID_MAPPING by R/cascade_interface.R; the vintage the 2026-12 AgMIP runs used (P:/globiom/Projects/DS_AgMIP/DS_results/outputs/agmip_runs_2026-12, sources_metadata.csv)"
 }

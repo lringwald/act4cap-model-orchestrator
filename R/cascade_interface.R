@@ -17,117 +17,42 @@ if (!exists('is_accessible_dir')) {
   if (file.exists('R/version_labels.R')) source('R/version_labels.R')
 }
 
+# Macro-model input file of one model. INPUT_FILE is required: one file name for all models, or "model=file" pairs
+# separated by commas (e.g. "globiom=20261130_globiom.csv,capri=20261128_capri.csv"). The name is looked up only under
+# input_dir (WORK_DIR/INPUT_DIR): <input_dir>/<model>/, <input_dir>/merged/, <input_dir>/. An absolute path is used as
+# given. The former "latest" auto-detection (newest date prefix in any folder, then T:/W:/mnt guesses) is removed: a run
+# must name its inputs (data-integrity P5). A name found in more than one place stops the run. The sha256 is recorded.
 resolve_macro_model_vintage <- function(input_file = "", model = "globiom", input_dir = "00_inputs/macro_models", gamble_dir = NULL) {
-  # If an explicit non-empty input_file is given, resolve its path
-  if (!is.null(input_file) && nzchar(input_file) && input_file != "latest") {
-    if (file.exists(input_file)) {
-      return(list(
-        path = input_file,
-        name = basename(input_file),
-        source = "explicit_path"
-      ))
-    }
-    cands <- c(
-      file.path(input_dir, model, input_file),
-      file.path(input_dir, "merged", input_file),
-      file.path(input_dir, input_file),
-      file.path("/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models/merged", input_file),
-      file.path("/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models", model, input_file),
-      file.path("/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models", input_file),
-      file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models/merged", input_file),
-      file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models", model, input_file),
-      file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models", input_file),
-      file.path("W:/ACT4CAP-model-pipeline/00_inputs/macro_models/merged", input_file),
-      file.path("W:/ACT4CAP-model-pipeline/00_inputs/macro_models", model, input_file),
-      file.path("W:/ACT4CAP-model-pipeline/00_inputs/macro_models", input_file),
-      file.path("/mnt/pdrv/globiom/Projects/DS_AgMIP/AgMIP_output", input_file),
-      if (!is.null(gamble_dir)) file.path(gamble_dir, "data", "macro_models", input_file),
-      if (!is.null(gamble_dir)) file.path(gamble_dir, "data", input_file)
-    )
-    if (.Platform$OS.type == "windows") {
-      cands <- cands[!grepl("^[TW]:", cands, ignore.case = TRUE) & !startsWith(cands, "/mnt/")]
-    }
-    glob_roots <- unique(c(
-      input_dir,
-      "/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models",
-      "T:/ACT4CAP-model-pipeline/00_inputs/macro_models",
-      "W:/ACT4CAP-model-pipeline/00_inputs/macro_models"
-    ))
-    glob_cands <- unlist(lapply(glob_roots[vapply(glob_roots, is_accessible_dir, logical(1))], function(rt) {
-      c(
-        Sys.glob(file.path(rt, "*", input_file)),
-        Sys.glob(file.path(rt, "*", "*", input_file))
-      )
-    }), use.names = FALSE)
-    cands <- unique(c(cands[!is.null(cands)], glob_cands))
-    for (cand in cands) {
-      if (file.exists(cand)) {
-        return(list(
-          path = cand,
-          name = basename(cand),
-          source = "explicit_candidate"
-        ))
-      }
-    }
-    cli_alert_danger('Specified INPUT_FILE {input_file} not found.'); stop('Specified INPUT_FILE not found')
+  spec <- if (is.null(input_file)) "" else trimws(as.character(input_file))
+  if (!nzchar(spec) || tolower(spec) %in% c("latest", "auto", "none"))
+    stop(sprintf("INPUT_FILE is required for %s: name the macro-model input file (or model=file pairs); '%s' is not accepted.",
+                 toupper(model), spec), call. = FALSE)
+  if (grepl("=", spec, fixed = TRUE)) {
+    pairs <- trimws(strsplit(spec, ",", fixed = TRUE)[[1]])
+    kv <- do.call(rbind, lapply(pairs, function(x) {
+      p <- trimws(strsplit(x, "=", fixed = TRUE)[[1]])
+      if (length(p) != 2L || !nzchar(p[1]) || !nzchar(p[2])) stop("INPUT_FILE: malformed model=file pair '", x, "'", call. = FALSE)
+      data.frame(model = tolower(p[1]), file = p[2])
+    }))
+    if (anyDuplicated(kv$model)) stop("INPUT_FILE names a model twice: ", spec, call. = FALSE)
+    hit <- kv$file[kv$model == tolower(model)]
+    if (!length(hit)) stop(sprintf("INPUT_FILE has no entry for %s: %s", toupper(model), spec), call. = FALSE)
+    spec <- hit
   }
-
-  # Automatic detection: scan directories for latest vintage matching macro model
-  search_dirs <- c(
-    file.path(input_dir, model),
-    file.path(input_dir, "merged"),
-    input_dir,
-    "T:/ACT4CAP-model-pipeline/00_inputs/macro_models/merged",
-    file.path("T:/ACT4CAP-model-pipeline/00_inputs/macro_models", model),
-    "T:/ACT4CAP-model-pipeline/00_inputs/macro_models",
-    "W:/ACT4CAP-model-pipeline/00_inputs/macro_models/merged",
-    file.path("W:/ACT4CAP-model-pipeline/00_inputs/macro_models", model),
-    "W:/ACT4CAP-model-pipeline/00_inputs/macro_models",
-    "/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models/merged",
-    file.path("/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models", model),
-    "/mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models",
-    if (!is.null(gamble_dir)) file.path(gamble_dir, "data", "macro_models", model),
-    if (!is.null(gamble_dir)) file.path(gamble_dir, "data", "macro_models"),
-    if (!is.null(gamble_dir)) file.path(gamble_dir, "data"),
-    "/mnt/pdrv/globiom/Projects/DS_AgMIP/AgMIP_output"
-  )
-  search_dirs <- search_dirs[!is.null(search_dirs) & vapply(search_dirs, is_accessible_dir, logical(1))]
-
-  candidates <- character(0)
-  for (sd in search_dirs) {
-    found <- list.files(
-      sd,
-      pattern = sprintf(".*(%s|merge|compr).*\\.(csv|parquet)$", model),
-      full.names = TRUE,
-      ignore.case = TRUE
-    )
-    candidates <- c(candidates, found)
+  cands <- if (grepl("^(/|[A-Za-z]:)", spec)) spec else
+    unique(c(file.path(input_dir, model, spec), file.path(input_dir, "merged", spec), file.path(input_dir, spec)))
+  found <- cands[file.exists(cands) & !dir.exists(cands)]
+  if (!length(found))
+    stop(sprintf("Macro-model input '%s' for %s not found (looked at: %s).", spec, toupper(model), paste(cands, collapse = ", ")), call. = FALSE)
+  if (length(found) > 1L) {
+    h <- vapply(found, function(f) digest::digest(file = f, algo = "sha256"), character(1))
+    if (length(unique(h)) > 1L)
+      stop(sprintf("Macro-model input '%s' exists with different contents in: %s", spec, paste(found, collapse = ", ")), call. = FALSE)
   }
-
-  if (length(candidates) > 0) {
-    candidates <- unique(candidates)
-    # Extract date prefixes (YYYYMMDD) if present
-    base_names <- basename(candidates)
-    date_matches <- regmatches(base_names, regexpr("^[0-9]{8}", base_names))
-    
-    # Sort candidates by extracted date prefix first, then modification time
-    file_info <- file.info(candidates)
-    file_info$date_prefix <- NA_character_
-    has_date <- grepl("^[0-9]{8}", rownames(file_info)) | grepl("^[0-9]{8}", base_names)
-    file_info$date_prefix[has_date] <- substr(base_names[has_date], 1, 8)
-    
-    # Order by date_prefix desc, then mtime desc
-    ord <- order(file_info$date_prefix, file_info$mtime, decreasing = TRUE, na.last = TRUE)
-    best_file <- candidates[ord[1]]
-    cli_alert_success('Auto-detected latest vintage in macro_model folder: {basename(best_file)} [{best_file}]')
-    return(list(
-      path = best_file,
-      name = basename(best_file),
-      source = "auto_detected_latest"
-    ))
-  }
-
-  stop(sprintf("No external macro model vintage found for %s. Fallback to default vintage is prohibited by Data Integrity rules.", toupper(model)))
+  path <- found[1]
+  sha <- digest::digest(file = path, algo = "sha256")
+  cli_alert_success('Macro-model input for {toupper(model)}: {path} (sha256 {substr(sha, 1, 12)})')
+  list(path = path, name = basename(path), source = "named", sha256 = sha, size = file.size(path))
 }
 
 discover_csv_models_and_scenarios <- function(csv_path) {
@@ -262,9 +187,6 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
       file.path(out_dir, "gamble-cascade", downscale_output),
       Sys.glob(file.path(out_dir, "*", tolower(model), downscale_output, "gamble-cascade")),
       Sys.glob(file.path(out_dir, "*", tolower(model), downscale_output)),
-      file.path("T:/ACT4CAP-model-pipeline/03_outputs/downscaling", downscale_output),
-      file.path("W:/ACT4CAP-model-pipeline/03_outputs/downscaling", downscale_output),
-      file.path("/mnt/wdrv/ACT4CAP-model-pipeline/03_outputs/downscaling", downscale_output),
       file.path(out_dir, "downscaling", downscale_output),
       file.path(out_dir, downscale_output),
       downscale_output
@@ -400,6 +322,19 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
   ))
 }
 
+# What a downscaling run depends on. Written as act4cap_downscale_stamp.json next to the outputs once the run has
+# finished; a later job reuses the outputs (FORCE=0) only when its own stamp is identical.
+downscale_stamp_spec <- function(model, scenario, vintage_info, gamble_dir, years, grid_mapping) {
+  vp <- file.path(gamble_dir, "VENDOR_PROVENANCE.json")
+  if (!file.exists(vp)) stop("VENDOR_PROVENANCE.json missing in ", gamble_dir, ": cannot tell which gamble-cascade commit runs.", call. = FALSE)
+  v <- jsonlite::read_json(vp)
+  list(model = tolower(model), scenario = tolower(scenario),
+       input_file = vintage_info$name, input_sha256 = vintage_info$sha256,
+       gamble_cascade_commit = v$gamble_cascade_commit, cascade_core_commit = v$cascade_core_commit,
+       years = years, grid_mapping = grid_mapping)
+}
+downscale_stamp_path <- function(job_downscale_dir) file.path(job_downscale_dir, "act4cap_downscale_stamp.json")
+
 run_act4cap_cascade_downscaling <- function(model,
                                            scenario,
                                            gamble_dir,
@@ -419,7 +354,7 @@ run_act4cap_cascade_downscaling <- function(model,
   
   # Resolve input file / latest vintage in macro_model folder
   vintage_info <- resolve_macro_model_vintage(
-    input_file = if (is.null(input_file) || !nzchar(input_file)) "latest" else input_file,
+    input_file = input_file,
     model = model,
     input_dir = input_dir,
     gamble_dir = gamble_dir
@@ -440,11 +375,32 @@ run_act4cap_cascade_downscaling <- function(model,
   job_dir <- fn$job_dir
   job_downscale_dir <- fn$downscaling$dir_path
   
-  # 1. Check if existing processed downscaling output already exists (unless force = TRUE or downscale_output == 'none')
+  # Pinned master mapping and year selection handed to gamble-cascade (VENDOR_PROVENANCE.json; YEARS knob)
+  grid_mapping <- jsonlite::read_json(file.path(gamble_dir, "VENDOR_PROVENANCE.json"))$grid_mapping
+  if (is.null(grid_mapping) || !nzchar(grid_mapping))
+    stop("VENDOR_PROVENANCE.json names no grid_mapping: the master mapping of the run must be pinned.", call. = FALSE)
+  agmip_years <- if (is.null(years) || !nzchar(years) || tolower(years) == "all") "" else gsub("\\s", "", years)
+  stamp <- downscale_stamp_spec(model, scenario, vintage_info, gamble_dir, if (nzchar(agmip_years)) agmip_years else "all", grid_mapping)
+
+  # 1. Reuse outputs of this job folder (FORCE=0) only when they carry a stamp identical to this job's: a land-use file
+  #    without one is from a run that did not finish, or predates stamps; with another stamp it came from other inputs
+  #    or code. Both stop the job instead of mixing outputs (set FORCE=1 or a new VERSION_TAG).
   if (!force && downscale_output != "none") {
     existing <- locate_existing_downscaling(model, scenario, out_dir, gamble_dir, downscale_output = downscale_output, job_dir = job_dir)
     if (!is.null(existing$lu_file) && file.exists(existing$lu_file)) {
-      cli_alert_success('Reusing existing downscaled land-use output: {basename(existing$lu_file)} [FORCE=0]')
+      sp <- downscale_stamp_path(dirname(existing$lu_file))
+      old <- if (file.exists(sp)) jsonlite::read_json(sp) else NULL
+      old_spec <- if (!is.null(old)) old[names(stamp)] else NULL
+      if (is.null(old)) {
+        stop(sprintf("Downscaled output %s has no %s: the run that wrote it did not finish under this orchestrator. Set FORCE=1 to recompute or VERSION_TAG for a new folder.",
+                     existing$lu_file, basename(sp)), call. = FALSE)
+      }
+      if (!identical(jsonlite::toJSON(old_spec, auto_unbox = TRUE), jsonlite::toJSON(stamp, auto_unbox = TRUE))) {
+        stop(sprintf("Downscaled output in %s was made from other inputs or code (%s vs %s). Set FORCE=1 or a new VERSION_TAG.",
+                     dirname(existing$lu_file), jsonlite::toJSON(old_spec, auto_unbox = TRUE), jsonlite::toJSON(stamp, auto_unbox = TRUE)),
+             call. = FALSE)
+      }
+      cli_alert_success('Reusing finished downscaling with identical inputs and code: {basename(existing$lu_file)} [FORCE=0]')
       existing$input_vintage <- vintage_info
       existing$cached <- TRUE
       return(existing)
@@ -460,95 +416,11 @@ run_act4cap_cascade_downscaling <- function(model,
   }
   valid_gamble <- gamble_dir
   
-  # 3. In trial mode, generate standardized lightweight test slice (.parquet standard)
-  if (is_trial) {
-    trial_dir     <- job_downscale_dir
-    trial_parquet <- file.path(trial_dir, sprintf('DS_ACT4CAP_AgMIP_%s_lu_%s.parquet', tag, tolower(scenario)))
-    trial_luc_parquet <- file.path(trial_dir, sprintf('DS_ACT4CAP_AgMIP_%s_luc_%s.parquet', tag, tolower(scenario)))
-    
-    if (!force && file.exists(trial_parquet) && file.exists(trial_luc_parquet)) {
-      cli_alert_success('Reusing existing trial downscaling test parquet: {basename(trial_parquet)} [FORCE=0]')
-      return(list(
-        model         = model,
-        scenario      = scenario,
-        lu_file       = trial_parquet,
-        lu_parquet    = trial_parquet,
-        lu_csv        = trial_parquet,
-        luc_file      = trial_luc_parquet,
-        luc_parquet   = trial_luc_parquet,
-        luc_csv       = trial_luc_parquet,
-        out_folder    = trial_dir,
-        source_name   = tag,
-        input_vintage = vintage_info,
-        cached        = TRUE
-      ))
-    }
-    
-    cli_alert_info('Trial mode: generating lightweight test slice for {toupper(model)} (tag: {tag})...')
-    if (!dir.exists(trial_dir)) dir.create(trial_dir, recursive = TRUE)
-    
-    trial_dt <- data.table(
-      ns = c(130600L, 130600L, 130600L, 130600L, 130599L, 130599L),
-      Ns_reg = c('DEU', 'DEU', 'DEU', 'DEU', 'FRA', 'FRA'),
-      year = c(2020L, 2020L, 2050L, 2050L, 2020L, 2050L),
-      lu = c('CRP|ARA|WHT', 'FOR|MAN', 'CRP|ARA|WHT', 'FOR|MAN', 'CRP|ARA', 'FOR|PRIM'),
-      area_km2 = c(45.5, 30.2, 50.0, 28.1, 60.0, 40.0)
-    )
-    write_cell_tabular_data(trial_dt, trial_parquet)
-    cli_alert_success('Created trial downscaling test parquet: {basename(trial_parquet)}')
+  # Trial mode runs the real pipeline (its outputs go to the trial-tagged job folder); the synthetic six-cell table it
+  # used to write into 03_outputs is removed: invented values must not look like model outputs.
 
-    trial_luc_dt <- data.table(
-      ns = c(130600L, 130600L, 130600L, 130600L, 130599L, 130599L, 130599L),
-      Ns_reg = c('DEU', 'DEU', 'DEU', 'DEU', 'FRA', 'FRA', 'FRA'),
-      year = c(2020L, 2030L, 2040L, 2050L, 2020L, 2030L, 2050L),
-      from_class = c('CRP|ARA|WHT', 'CRP|ARA|WHT', 'FOR|MAN', 'GRS', 'CRP|ARA', 'FOR|MAN', 'FOR|MAN'),
-      to_class   = c('CRP|ARA|WHT', 'OLD',         'FOR|PRIM', 'OLD', 'CRP|ARA', 'OLD',     'FOR|PRIM'),
-      value      = c(45.5,          4.5,           5.2,        3.1,   60.0,      6.2,       8.4)
-    )
-    write_cell_tabular_data(trial_luc_dt, trial_luc_parquet)
-    cli_alert_success('Created trial downscaling transition test parquet: {basename(trial_luc_parquet)}')
-
-    return(list(
-      model         = model,
-      scenario      = scenario,
-      lu_file       = trial_parquet,
-      lu_parquet    = trial_parquet,
-      lu_csv        = trial_parquet,
-      luc_file      = trial_luc_parquet,
-      luc_parquet   = trial_luc_parquet,
-      luc_csv       = trial_luc_parquet,
-      out_folder    = trial_dir,
-      source_name   = tag,
-      input_vintage = vintage_info,
-      cached        = FALSE
-    ))
-  }
-  
   # 4. Production dispatch via Rscript run_downscaling.R
-  vintage_tag <- tools::file_path_sans_ext(basename(vintage_info$name))
-  cache_dir <- file.path(valid_gamble, "data", "intermediate")
-  agmip_cache_path <- file.path(cache_dir, sprintf("agmip_dt_%s_%s.rds", tolower(model), vintage_tag))
-  if (!is.null(vintage_info$path) && file.exists(vintage_info$path) && !file.exists(agmip_cache_path) &&
-      grepl("\\.csv$", vintage_info$path, ignore.case = TRUE)) {
-    cli_alert_info("Pre-caching AgMIP model slice to {basename(agmip_cache_path)} from {basename(vintage_info$path)}...")
-    if (!dir.exists(cache_dir)) dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-    target_m <- tolower(model)
-    dt_cache <- safe_fread(vintage_info$path, showProgress = FALSE)
-    data.table::setnames(dt_cache, tolower(names(dt_cache)))
-    dt_cache[, model := tolower(model)]
-    dt_cache <- dt_cache[model == target_m]
-    dt_cache[, `:=`(
-      region = tolower(region),
-      variable = tolower(variable),
-      item = tolower(item),
-      scenario = tolower(scenario)
-    )]
-    dt_cache <- unique(dt_cache)
-    safe_saveRDS(dt_cache, agmip_cache_path)
-    rm(dt_cache)
-    gc(verbose = FALSE)
-  }
-
+  # gamble-cascade reads and caches the macro-model CSV itself, in the job's own data/intermediate.
   script_cand <- if (file.exists(file.path(valid_gamble, 'pipelines', 'AGMIP', 'run_downscaling.R'))) {
     'pipelines/AGMIP/run_downscaling.R'
   } else if (file.exists(file.path(valid_gamble, 'scripts', 'AGMIP', 'run_downscaling.R'))) {
@@ -584,12 +456,15 @@ run_act4cap_cascade_downscaling <- function(model,
   Sys.setenv(FORCE = if (isTRUE(force)) "1" else "0")
   Sys.setenv(RESOLUTION = resolution)
   Sys.setenv(NCORES = as.character(ncores))
-  # Point CASCADE_CORE_PATH to the installed package in the container to bypass FUSE compilation/io issues
-  if (requireNamespace("cascadecore", quietly = TRUE)) {
-    Sys.setenv(CASCADE_CORE_PATH = "installed")
-  } else if (file.exists("/app/vendor/cascade-core/DESCRIPTION")) {
-    Sys.setenv(CASCADE_CORE_PATH = "/app/vendor/cascade-core")
-  }
+  Sys.setenv(AGMIP_GRID_MAPPING = grid_mapping)
+  Sys.setenv(AGMIP_YEARS = agmip_years)
+  # cascade-core: the package the image installed from the vendored pin (Dockerfile; RemoteSha in its DESCRIPTION)
+  if (!requireNamespace("cascadecore", quietly = TRUE))
+    stop("cascade-core (package cascadecore) is not installed; the image installs it from vendor/gamble-cascade/external/cascade-core.", call. = FALSE)
+  core_sha <- utils::packageDescription("cascadecore")$RemoteSha
+  if (!identical(core_sha, stamp$cascade_core_commit))
+    stop(sprintf("Installed cascadecore is commit %s, the vendored pin is %s.", as.character(core_sha), stamp$cascade_core_commit), call. = FALSE)
+  Sys.setenv(CASCADE_CORE_PATH = "installed")
   if (vintage_info$path != vintage_info$name && file.exists(vintage_info$path)) {
     Sys.setenv(AGMIP_INPUT_DIR = dirname(vintage_info$path))
     Sys.setenv(INPUT_DIR = dirname(vintage_info$path))
@@ -610,5 +485,7 @@ run_act4cap_cascade_downscaling <- function(model,
     stop(sprintf('Cascade downscaling finished but no output land-use file could be found in %s.', job_downscale_dir))
   }
   res$input_vintage <- vintage_info
+  jsonlite::write_json(c(stamp, list(finished_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), lu_file = basename(res$lu_file))),
+                       downscale_stamp_path(dirname(res$lu_file)), auto_unbox = TRUE, pretty = TRUE)
   return(res)
 }

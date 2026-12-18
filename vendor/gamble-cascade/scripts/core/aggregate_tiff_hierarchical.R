@@ -24,7 +24,12 @@ if (!exists("paths") || is.null(paths$output_dir)) {
 }
 
 if (!exists("output_prefix") || is.null(output_prefix)) {
-  output_prefix <- basename(paths$output_dir)
+  if (identical(basename(paths$output_dir), "gamble-cascade")) {
+    cand_tifs <- list.files(paths$output_dir, pattern = "^DS_.*_(lu|indicators)_.*\\.tif$")
+    output_prefix <- if (length(cand_tifs) > 0) sub("_(lu|indicators)_.*$", "", cand_tifs[1]) else basename(paths$output_dir)
+  } else {
+    output_prefix <- basename(paths$output_dir)
+  }
 }
 
 # Find all generated LU and LSU TIFF files (ignoring already aggregated ones and prod/luc ones)

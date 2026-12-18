@@ -1,0 +1,243 @@
+---
+title: "AgMIP Regional Land-Use Summary"
+subtitle: "Downscaled land use by EU, country and class"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 3
+    theme: flatly
+    self_contained: true
+params:
+  bundle_path: ""
+---
+
+```{r setup, include=FALSE}
+# Adapted from pipelines/BIOCLIMA3_CAPRI/regional_summary_template.Rmd for AgMIP: regions are countries,
+# several periods and scenarios, the model's own classes (no management-intensity tiers).
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, out.width = "100%")
+library(data.table)
+library(plotly)
+library(DT)
+library(htmltools)
+
+b <- readRDS(params$bundle_path)
+lu  <- as.data.table(b$lu_reg)
+luc <- as.data.table(b$luc_reg)
+scens <- b$scens; scen_base <- b$scen_base; scen_pol <- setdiff(scens, scen_base)
+y0 <- b$base_year; y1 <- b$y_end; yrs <- b$years
+
+fmt_km2 <- function(x, d = 0) format(round(x, d), big.mark = ",", scientific = FALSE, trim = TRUE)
+scen_cols <- setNames(c("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#000000")[seq_along(scens)],
+                      c(scen_base, scen_pol))
+house <- function(p, title_text, height = 480, margin = list(l = 70, r = 30, t = 80, b = 70), ...) {
+  p %>% layout(title = list(text = title_text, x = 0.01, xanchor = "left", font = list(size = 14)),
+               font = list(family = "Segoe UI, -apple-system, sans-serif", size = 11),
+               height = height, margin = margin,
+               legend = list(orientation = "h", x = 0.01, y = 1.02, yanchor = "bottom"), ...) %>%
+    config(responsive = TRUE, displaylogo = FALSE)
+}
+
+domain_km2 <- lu[scenario == scen_base & year == y0, sum(area_km2)]
+eu_cls <- lu[, .(area_km2 = sum(area_km2), area_base_km2 = sum(area_base_km2)), by = .(scenario, year, sector, lu)]
+eu_cls[, delta_km2 := area_km2 - area_base_km2]
+eu_sec <- lu[, .(area_km2 = sum(area_km2)), by = .(scenario, year, sector)]
+realloc <- lu[year == y1 & delta_km2 > 0, .(km2 = sum(delta_km2)), by = scenario]
+max_dev <- if (!is.null(b$area_cons) && nrow(b$area_cons)) max(abs(b$area_cons$region_deviation), na.rm = TRUE) else NA_real_
+```
+
+<style>
+  .main-container { max-width: 1140px !important; }
+  .tier-banner { background: #f8f9fa; border: 1px solid #d0d7de; border-left: 5px solid #e67e22;
+                 padding: 12px 16px; border-radius: 6px; margin-bottom: 20px; font-size: 0.9rem; }
+</style>
+
+<div class="tier-banner">
+<strong>Document tier: Exploratory (internal diagnostic, downscaled land use)</strong><br>
+<strong>Run:</strong> <code>`r b$run_id`</code> (`r b$model`) &nbsp;|&nbsp; <strong>Run code:</strong> <code>`r b$run_branch` @ `r b$run_commit``r if (b$run_dirty) " (dirty)" else ""`</code>
+&nbsp;|&nbsp; <strong>cascade-core:</strong> <code>`r b$engine_commit`</code> (matches pin: `r b$engine_pin_ok`)<br>
+<strong>Prior:</strong> <code>`r b$prior_source`</code>`r if (b$prior_source != "none") paste0(", predictor <code>", b$predictor, "</code>, C.1 <code>", b$c1_status, "</code>, override = <code>", b$c1_override, "</code>") else ""`
+&nbsp;|&nbsp; <strong>Report built:</strong> `r b$build_time` (report code <code>`r b$report_sha`</code>)<br>
+`r if (isTRUE(b$c1_override)) "<strong>Interim:</strong> the C.1 convergence override is on; these results are not reportable.<br>" else ""`
+All numbers come from this run's <code>*_lu_*.parquet</code> and <code>*_luc_*.parquet</code> files (`r length(b$sources$lu)` scenarios). The CSV tables <code>`r b$run_id`_country_class_summary.csv</code> and <code>`r b$run_id`_country_gross_flows.csv</code> sit next to this report.
+</div>
+
+## 1. Summary
+
+- **Area:** the domain covers `r fmt_km2(domain_km2)` km² in `r uniqueN(lu$Ns_reg)` countries, in `r length(yrs)` years (`r paste(yrs, collapse = ", ")`) and `r length(scens)` scenarios.
+- **Area conservation:** the largest regional deviation is `r if (is.na(max_dev)) "n/a (no area_conservation file)" else formatC(max_dev, format = "e", digits = 2)` km² across `r if (is.null(b$area_cons)) 0 else nrow(b$area_cons)` region × period solves.
+
+```{r kpi-table}
+k <- merge(realloc, eu_cls[year == y1, .(gross_gain_classes = sum(pmax(delta_km2, 0))), by = scenario], by = "scenario")
+k[, scenario := factor(scenario, levels = names(scen_cols))]; setorder(k, scenario)
+setnames(k, c("km2", "gross_gain_classes"), c(sprintf("Sum of country class gains %d–%d (km²)", y0, y1),
+                                              sprintf("Sum of EU class gains %d–%d (km²)", y0, y1)))
+datatable(k, rownames = FALSE, options = list(dom = "t"),
+          caption = "Net reallocation: the sum of positive class changes against the base year (country level and EU level).") %>%
+  formatRound(columns = 2:3, digits = 0)
+```
+
+```{r flag-table}
+ft <- dcast(as.data.table(b$flag_tab), scenario ~ paste0("flag_", flag), value.var = "area_km2", fill = 0)
+datatable(ft, rownames = FALSE, options = list(dom = "t", scrollX = TRUE),
+          caption = "Area by the engine's downscaling_area_flag (km², summed over all years). Flag 2 marks static regions without targets.") %>%
+  formatRound(columns = setdiff(names(ft), "scenario"), digits = 0)
+```
+
+---
+
+## 2. EU totals
+
+### 2.1 Area by sector over time
+
+```{r sector-lines}
+p <- plot_ly()
+for (s in names(scen_cols)) for (sec in sort(unique(eu_sec$sector))) {
+  d <- eu_sec[scenario == s & sector == sec][order(year)]
+  p <- p %>% add_lines(data = d, x = ~year, y = ~area_km2, name = paste(sec, "|", s), legendgroup = sec,
+                       line = list(color = scen_cols[[s]], dash = if (s == scen_base) "solid" else "dot"),
+                       visible = if (s == scen_base || sec != "Outside model (_other)") TRUE else "legendonly")
+}
+house(p, "EU area by sector and scenario (km²; base scenario solid)", height = 560,
+      xaxis = list(title = "", dtick = 10), yaxis = list(title = "km²", tickformat = ",d"), showlegend = FALSE)
+```
+
+```{r sector-table}
+sw <- dcast(eu_sec, sector + year ~ scenario, value.var = "area_km2")
+datatable(sw, rownames = FALSE, filter = "top", options = list(pageLength = 20, scrollX = TRUE),
+          caption = "EU area by sector, year and scenario (km²).") %>% formatRound(columns = scens, digits = 0)
+```
+
+### 2.2 Net change by class, `r y0`–`r y1`
+
+```{r class-change}
+cc <- eu_cls[year == y1 & abs(delta_km2) > 0]
+ord <- cc[scenario == scen_base][order(delta_km2)]$lu
+ord <- c(ord, setdiff(unique(cc$lu), ord))
+p <- plot_ly()
+for (s in names(scen_cols)) p <- p %>% add_bars(data = cc[scenario == s], y = ~factor(lu, levels = ord), x = ~delta_km2,
+                                                 name = s, orientation = "h", marker = list(color = scen_cols[[s]]))
+house(p, sprintf("EU net change by class, %d–%d (km²)", y0, y1), height = 640,
+      margin = list(l = 160, r = 30, t = 80, b = 60), barmode = "group",
+      xaxis = list(title = "km²", tickformat = ",d"), yaxis = list(title = "", tickfont = list(size = 9)))
+```
+
+```{r class-table}
+cw <- dcast(eu_cls[year %in% c(y0, y1)], sector + lu ~ scenario + year, value.var = "area_km2", fill = 0)
+datatable(cw, rownames = FALSE, filter = "top", extensions = "Buttons",
+          options = list(pageLength = 30, dom = "Bfrtip", buttons = c("copy", "csv"), scrollX = TRUE),
+          caption = sprintf("EU area by class in %d and %d for every scenario (km²).", y0, y1)) %>%
+  formatRound(columns = setdiff(names(cw), c("sector", "lu")), digits = 0)
+```
+
+---
+
+## 3. Scenarios compared with `r scen_base` in `r y1`
+
+```{r policy-diff}
+if (length(scen_pol)) {
+  pd <- eu_cls[year == y1, .(lu, scenario, area_km2)]
+  pd <- merge(pd[scenario != scen_base], pd[scenario == scen_base, .(lu, base_km2 = area_km2)], by = "lu", all.x = TRUE)
+  pd[is.na(base_km2), base_km2 := 0][, diff_km2 := area_km2 - base_km2]
+  pd <- pd[abs(diff_km2) > 0.5]
+  ord <- pd[, .(m = max(abs(diff_km2))), by = lu][order(m)]$lu
+  p <- plot_ly()
+  for (s in scen_pol) p <- p %>% add_bars(data = pd[scenario == s], y = ~factor(lu, levels = ord), x = ~diff_km2,
+                                           name = s, orientation = "h", marker = list(color = scen_cols[[s]]))
+  house(p, sprintf("Difference from %s by class in %d (km²)", scen_base, y1), height = 620,
+        margin = list(l = 160, r = 30, t = 80, b = 60), barmode = "group",
+        xaxis = list(title = "km²", tickformat = ",d"), yaxis = list(title = "", tickfont = list(size = 9)))
+} else cat("Only one scenario in this run.")
+```
+
+---
+
+## 4. Countries
+
+### 4.1 Net change by sector, `r y0`–`r y1` {.tabset .tabset-pills}
+
+```{r country-sector, results='asis'}
+cs <- lu[year == y1, .(delta_km2 = sum(delta_km2)), by = .(scenario, Ns_reg, sector)][sector != "Outside model (_other)"]
+cord <- lu[scenario == scen_base & year == y0, .(a = sum(area_km2)), by = Ns_reg][order(a)]$Ns_reg
+for (s in names(scen_cols)) {
+  cat("\n\n#### ", s, "\n\n")
+  d <- cs[scenario == s]
+  p <- plot_ly()
+  for (sec in sort(unique(d$sector))) p <- p %>% add_bars(data = d[sector == sec], y = ~factor(Ns_reg, levels = cord), x = ~delta_km2,
+                                                          name = sec, orientation = "h")
+  print(tagList(house(p, sprintf("%s: net change by country and sector, %d–%d (km²)", s, y0, y1), height = 640,
+                      margin = list(l = 60, r = 30, t = 80, b = 60), barmode = "relative",
+                      xaxis = list(title = "km²", tickformat = ",d"), yaxis = list(title = ""))))
+}
+```
+
+### 4.2 Country × class table
+
+```{r country-table}
+datatable(lu[year %in% c(y0, y1) | year == max(yrs), .(scenario, Ns_reg, year, sector, lu, area_km2, delta_km2, diff_vs_base_km2)],
+          rownames = FALSE, filter = "top", extensions = "Buttons",
+          options = list(pageLength = 20, dom = "Bfrtip", buttons = c("copy", "csv"), scrollX = TRUE),
+          caption = sprintf("Area by country, class and scenario in %d and %d, with the change from %d and the difference from %s (km²). Every year is in the CSV file.", y0, y1, y0, scen_base)) %>%
+  formatRound(columns = c("area_km2", "delta_km2", "diff_vs_base_km2"), digits = 1)
+```
+
+### 4.3 Countries that move most
+
+```{r country-turnover}
+ctn <- lu[year == y1, .(gain_km2 = sum(pmax(delta_km2, 0)), area_km2 = sum(area_base_km2)), by = .(scenario, Ns_reg)]
+ctn[, gain_pct := gain_km2 / area_km2 * 100]
+ord <- ctn[scenario == scen_base][order(-gain_km2)]$Ns_reg
+p <- plot_ly()
+for (s in names(scen_cols)) p <- p %>% add_bars(data = ctn[scenario == s], x = ~factor(Ns_reg, levels = ord), y = ~gain_km2,
+                                                 name = s, marker = list(color = scen_cols[[s]]),
+                                                 text = ~sprintf("%.1f%% of the country", gain_pct), hoverinfo = "x+y+text")
+house(p, sprintf("Sum of class gains by country, %d–%d (km²)", y0, y1), barmode = "group",
+      xaxis = list(title = ""), yaxis = list(title = "km²", tickformat = ",d"))
+```
+
+---
+
+## 5. Downscaled gross flows (`luc` parquet)
+
+```{r luc-sector}
+lg <- luc[from_class != to_class, .(km2 = sum(area_km2)), by = .(scenario, year, from_sector, to_sector)]
+lw <- dcast(lg, from_sector + to_sector + year ~ scenario, value.var = "km2", fill = 0)
+datatable(lw, rownames = FALSE, filter = "top", options = list(pageLength = 20, scrollX = TRUE),
+          caption = "Downscaled gross flows between sectors by period end year and scenario (km²; same-sector class changes included, persistence excluded).") %>%
+  formatRound(columns = scens, digits = 0)
+```
+
+```{r target-check}
+# Downscaled gross flows against the transition targets (same scenario, region, period, class pair)
+tg <- as.data.table(b$transitions)[from_class != to_class, .(target_km2 = sum(value)), by = .(scenario, Ns_reg, year, from_class, to_class)]
+ds <- luc[from_class != to_class, .(ds_km2 = sum(area_km2)), by = .(scenario, Ns_reg, year, from_class, to_class)]
+tc <- merge(tg, ds, by = c("scenario", "Ns_reg", "year", "from_class", "to_class"), all = TRUE)
+tc[is.na(target_km2), target_km2 := 0][is.na(ds_km2), ds_km2 := 0]
+tcs <- tc[, .(target_km2 = sum(target_km2), downscaled_km2 = sum(ds_km2), abs_gap_km2 = sum(abs(ds_km2 - target_km2))), by = .(scenario, year)]
+tcs[, abs_gap_pct := fifelse(target_km2 > 0, abs_gap_km2 / target_km2 * 100, NA_real_)]
+datatable(tcs, rownames = FALSE, options = list(dom = "t", pageLength = 50),
+          caption = "Downscaled gross flows against the transition targets, summed over countries and class pairs (km²). The gap is the sum of absolute differences per country and class pair.") %>%
+  formatRound(columns = c("target_km2", "downscaled_km2", "abs_gap_km2"), digits = 1) %>% formatRound(columns = "abs_gap_pct", digits = 3)
+```
+
+```{r perf}
+if (!is.null(b$perf_sum) && nrow(b$perf_sum)) {
+  datatable(as.data.table(b$perf_sum), rownames = FALSE, options = list(pageLength = 15, scrollX = TRUE),
+            caption = "Downscaling target performance summary (the engine's per-scenario × region file).")
+}
+```
+
+### Provenance
+
+```{r provenance}
+knitr::kable(data.table(
+  Item = c("Run ID", "Model", "Run code", "cascade-core", "Prior source", "Predictor", "C.1 status / override",
+           "Input directory", "Run started", "Run finished", "lu files", "Report code", "Report built"),
+  Value = c(b$run_id, b$model, paste0(b$run_branch, " @ ", b$run_commit, if (b$run_dirty) " (dirty)" else ""),
+            paste0(b$engine_commit, " (matches pin: ", b$engine_pin_ok, ")"), b$prior_source, b$predictor,
+            paste0(b$c1_status, " / ", b$c1_override), b$input_dir, b$started_at, b$finished_at,
+            paste(b$sources$lu, collapse = ", "), b$report_sha, b$build_time)))
+```

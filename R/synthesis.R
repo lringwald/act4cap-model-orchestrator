@@ -17,7 +17,7 @@ suppressPackageStartupMessages({
 if (!exists('construct_act4cap_output_filenames')) {
   if (file.exists('R/version_labels.R')) source('R/version_labels.R')
 }
-if (!exists('find_master_grid_parquet')) {
+if (!exists('resolve_run_grid_mapping')) {
   if (file.exists('R/spatial_raster_export.R')) source('R/spatial_raster_export.R')
 }
 
@@ -53,7 +53,13 @@ resolve_git_provenance <- function(gamble_dir = NULL) {
     orchestrator_build_id       = orch_build_id,
     gamble_cascade_dir          = gamble_dir,
     gamble_cascade_provenance   = gc_prov,
-    cascade_engine_source       = Sys.getenv('CASCADE_ENGINE_SOURCE', 'live'),
+    cascade_engine_source       = Sys.getenv('CASCADE_ENGINE_SOURCE', 'vendored'),
+    # Commits of the vendored gamble-cascade and its cascade-core pin, and which large data files were placed
+    # from the work drive with a matching sha256 (entrypoint.sh, tools/place_lfs_data.py)
+    gamble_cascade_vendor       = if (!is.null(gamble_dir) && file.exists(file.path(gamble_dir, 'VENDOR_PROVENANCE.json')))
+                                    jsonlite::read_json(file.path(gamble_dir, 'VENDOR_PROVENANCE.json')) else NULL,
+    lfs_data_placement          = if (!is.null(gamble_dir) && file.exists(file.path(gamble_dir, '.lfs_placement.json')))
+                                    jsonlite::read_json(file.path(gamble_dir, '.lfs_placement.json')) else NULL,
     act4cap_biodiversity_version = bio_ver
   )
 }
@@ -185,7 +191,8 @@ synthesize_act4cap_results <- function(model,
   } else {
     NA_real_
   }
-  master_grid_pq <- if (exists('find_master_grid_parquet')) find_master_grid_parquet(gamble_dir) else NULL
+  # The mapping the downscaling run used, not one re-resolved now (it could be another vintage)
+  master_grid_pq <- if (!is.null(downscale_res$lu_file)) resolve_run_grid_mapping(downscale_res$lu_file, gamble_dir) else NA_character_
 
   manifest <- list(
     tag                  = fn$tag,

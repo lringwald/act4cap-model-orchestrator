@@ -85,10 +85,13 @@ map_tot_pixels_check <- map_tot_area_check
 # so we avoid pivoting wide/long and simply map the data directly)
 
 # Ensure data is in standard long format mapping
-class_col <- setdiff(names(temp_map_1km), c("EEA_1kmID", "area_km2", "allPA_share"))[1]
-setnames(temp_map_1km,
-         old = c(class_col, "area_km2"),
-         new = c("LUM_Code", "LUM_area_km2"))
+# The iBIOM maps (2026-11-26) carry LUM_Code next to the INSPIRE cell id: take LUM_Code by name, and drop the
+# INSPIRE id once EEA_1kmID is known (the first other column used to be renamed, i.e. the INSPIRE id became the class)
+if ("INSPIRE_Europe_buffer_1kmID" %in% names(temp_map_1km)) temp_map_1km[, INSPIRE_Europe_buffer_1kmID := NULL]
+class_col <- if ("LUM_Code" %in% names(temp_map_1km)) "LUM_Code" else setdiff(names(temp_map_1km), c("EEA_1kmID", "area_km2", "allPA_share"))
+if (length(class_col) != 1) stop("compile_agmip_start_map: cannot tell the class column of ", basename(start_map_file), " (", paste(names(temp_map_1km), collapse = ", "), ").", call. = FALSE)
+if (class_col != "LUM_Code") setnames(temp_map_1km, class_col, "LUM_Code")
+setnames(temp_map_1km, "area_km2", "LUM_area_km2")
 
 # ---------------------------------------------------------------
 # 2. Refine Mapping Grid
@@ -211,6 +214,12 @@ if (all(pipeline_cols %in% available)) {
   if (x_col %in% names(grid_subset)) setnames(grid_subset, x_col, "x_ns")
   if (y_col %in% names(grid_subset)) setnames(grid_subset, y_col, "y_ns")
   if ("ISO3C" %in% names(grid_subset)) setnames(grid_subset, "ISO3C", "Ns_reg")
+  # same region merge as the pipeline applies to the grid (core_orchestrator.R): BEL + LUX -> BLX
+  .rr <- if (exists("current_model_cfg")) current_model_cfg$region_recode else NULL
+  if (!is.null(.rr) && "Ns_reg" %in% names(grid_subset)) {
+    grid_subset[, Ns_reg := as.character(Ns_reg)]
+    grid_subset[Ns_reg %in% names(.rr), Ns_reg := unname(.rr[Ns_reg])]
+  }
 }
 
 # AGMIP grid-to-grid mapping doesn't split 1km pixels across borders like NUTS does, so weight is exactly 1.
@@ -259,24 +268,30 @@ temp_pre_harm_save <- LUM_map_long[, .(
 
 save_intermediate(temp_pre_harm_save, "pre_harm_start_map", downscale_resolution)
 
-# Start-map BUI / OLD per region: the static targets for models that do not report them
-# (agmip_land_legend.R::add_static_start_map_classes, read in compile_agmip_csv_data.R)
+# Start-map classes per region that the AgMIP targets take from the start map, not from the model
+# (user decision 2026-12-11; agmip_class_sources.csv): BUI, OLD, primary forest, permanent crops for models
+# without their own split, plus managed forest (the base of MAGNET's OLD|FOR pool) and the country total
+# (ONV is the start-map total minus all other targets). Read in compile_agmip_csv_data.R.
 static_long <- temp_pre_harm_save[!is.na(Ns_reg), .(area_km2 = sum(LUM_area_km2, na.rm = TRUE)),
-                                  by = .(Ns_reg, lu_class_1)]
-start_map_static_classes <- data.table(Ns_reg = sort(unique(static_long$Ns_reg)))
-for (cls in c("BUI", "OLD")) {
-  col <- paste0(tolower(cls), "_base_km2")
-  start_map_static_classes <- merge(start_map_static_classes,
-                                    static_long[lu_class_1 == cls, .(Ns_reg, area_km2)],
-                                    by = "Ns_reg", all.x = TRUE)
+                                  by = .(Ns_reg, lu_class_1, lu_class_2)]
+start_map_static_classes <- static_long[, .(total_base_km2 = sum(area_km2)), by = Ns_reg][order(Ns_reg)]
+static_cols <- list(bui_base_km2 = quote(lu_class_1 == "BUI"), old_base_km2 = quote(lu_class_1 == "OLD"),
+                    prim_base_km2 = quote(lu_class_2 == "FOR|PRIM"), man_base_km2 = quote(lu_class_2 == "FOR|MAN"),
+                    prm_base_km2 = quote(lu_class_2 == "CRP|PRM"), ara_base_km2 = quote(lu_class_2 == "CRP|ARA"),
+                    grs_base_km2 = quote(lu_class_1 == "GRS"), onv_base_km2 = quote(lu_class_1 == "ONV"))
+for (col in names(static_cols)) {
+  part <- static_long[eval(static_cols[[col]]), .(area_km2 = sum(area_km2)), by = Ns_reg]
+  start_map_static_classes <- merge(start_map_static_classes, part, by = "Ns_reg", all.x = TRUE)
   setnames(start_map_static_classes, "area_km2", col)
   start_map_static_classes[is.na(get(col)), (col) := 0]   # region present in the start map, class absent there
 }
 start_map_static_classes[, `:=`(start_map_year = closest_year, base_year = base_yr,
                                 start_map_file = basename(start_map_file))]
 save_intermediate(start_map_static_classes, "start_map_static_classes")
-message(sprintf(">>> Start-map static classes: BUI %.1f km2, OLD %.1f km2 (map year %d).",
-                sum(start_map_static_classes$bui_base_km2), sum(start_map_static_classes$old_base_km2), closest_year))
+message(sprintf(">>> Start-map static classes (map year %d): BUI %.1f, OLD %.1f, FOR|PRIM %.1f, CRP|PRM %.1f km2; total %.1f km2.",
+                closest_year, sum(start_map_static_classes$bui_base_km2), sum(start_map_static_classes$old_base_km2),
+                sum(start_map_static_classes$prim_base_km2), sum(start_map_static_classes$prm_base_km2),
+                sum(start_map_static_classes$total_base_km2)))
 rm(temp_pre_harm_save, static_long)
 
 

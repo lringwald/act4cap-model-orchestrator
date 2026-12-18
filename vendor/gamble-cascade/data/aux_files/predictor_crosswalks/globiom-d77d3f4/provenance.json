@@ -1,0 +1,49 @@
+{
+  "built": "2026-12-02 14:38:26 CET",
+  "code_commit": "da71b89a1977c24b4ee649ebff52285d4653af21",
+  "token_equivalents": [
+    ["HI", "IR"],
+    ["other", "unmanaged"]
+  ],
+  "inputs": {
+    "predictor": {
+      "path": "../gamble-core/output/prod_fits/globiom-d77d3f4/gamble_predictor.rds",
+      "sha256": "0988a51d82aa15e13dc9167c858cdeb98facd4c150708d236b11621b8e38c405"
+    },
+    "design": {
+      "path": "../gamble-core/output/designs/gprod-designs-2026-11-27b/pixel_model_inputs_LAMASUS_GLOBIOM.rds",
+      "sha256": "2b7dfd6c9f1c8e7e59aa26e892426acafa1880440938040b0efc48c9c63535c6"
+    },
+    "thematic_mapping": {
+      "path": "data/aux_files/LAMASUS_LUM_thematic_mapping.csv",
+      "sha256": "d7133c6c91806bddd4d0374bceceadb5733fda00624b786d95c2a34eb4dfb5c3"
+    },
+    "start_map": {
+      "path": "P:/globiom/Projects/LAMASUS/DS_results/temp/processed_ds_start_map_10km_by_NUTS3_LAMASUS_GLOBIOM_LAMASUS_CP_baseline_20261026.qs",
+      "sha256": "af440e57f60b95c100aeb763342d492683af69448e091cfecd63a2f66233a548"
+    },
+    "targets": {
+      "path": "P:/globiom/Projects/LAMASUS/DS_results/temp/LUC_targets_full_LAMASUS_GLOBIOM_LAMASUS_CP_baseline_20261026.qs",
+      "sha256": "95800d27de026f4c706d2b005b568b57ae2c4c6c7f7b2b1d32923157869b7108"
+    },
+    "class_map_overrides": {
+      "path": "data/aux_files/predictor_crosswalks/class_map_overrides.csv",
+      "sha256": "8445f6506f9a75428a1f9ae4b69491f0f44536a2b0ffb0541b0a833f633a9619",
+      "rules": 11
+    }
+  },
+  "counts": {
+    "regions": 28,
+    "regions_without_fitted_group": 2,
+    "regions_labelled_from_start_map": 2,
+    "classes": 141,
+    "class_rows": 155,
+    "by_method": {
+      "crosswalk": 16,
+      "crosswalk_prefix": 68,
+      "override": 55,
+      "nodata": 1,
+      "crosswalk_family": 1
+    }
+  }
+}

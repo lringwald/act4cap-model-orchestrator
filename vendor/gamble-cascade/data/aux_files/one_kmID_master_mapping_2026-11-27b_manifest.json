@@ -1,0 +1,1025 @@
+{
+  "output": {
+    "file": "one_kmID_master_mapping_2026-11-27b.parquet",
+    "sha256": "ec87757c858ad1ab082dcb13e62b6c79aee467bae4b9893e03ca170a3c3c0f36",
+    "rows": 8053046,
+    "columns": 63,
+    "cells": 6387084,
+    "created": "2026-11-27T12:18:00+0000"
+  },
+  "globiom": {
+    "globiom_fragments": 6579255,
+    "globiom_km2": 4905358.99,
+    "strip_km2": 55392.51,
+    "strips_by_country_pair": [
+      {
+        "NUTS_country": "Serbia-Monte",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 13064.05
+      },
+      {
+        "NUTS_country": "Norway",
+        "GLOBIOM_country": "Sweden",
+        "km2": 1231.91
+      },
+      {
+        "NUTS_country": "Sweden",
+        "GLOBIOM_country": "Norway",
+        "km2": 1130.6
+      },
+      {
+        "NUTS_country": "Portugal",
+        "GLOBIOM_country": "Spain",
+        "km2": 1050.01
+      },
+      {
+        "NUTS_country": "Spain",
+        "GLOBIOM_country": "Portugal",
+        "km2": 954.18
+      },
+      {
+        "NUTS_country": "BosniaHerzg",
+        "GLOBIOM_country": "Croatia",
+        "km2": 855.77
+      },
+      {
+        "NUTS_country": "Finland",
+        "GLOBIOM_country": "RussianFed",
+        "km2": 820.65
+      },
+      {
+        "NUTS_country": "Croatia",
+        "GLOBIOM_country": "BosniaHerzg",
+        "km2": 778.99
+      },
+      {
+        "NUTS_country": "Austria",
+        "GLOBIOM_country": "Germany",
+        "km2": 692.5
+      },
+      {
+        "NUTS_country": "France",
+        "GLOBIOM_country": "Spain",
+        "km2": 672.36
+      },
+      {
+        "NUTS_country": "Romania",
+        "GLOBIOM_country": "Bulgaria",
+        "km2": 631.14
+      },
+      {
+        "NUTS_country": "Croatia",
+        "GLOBIOM_country": "Slovenia",
+        "km2": 607.04
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "Austria",
+        "km2": 604.97
+      },
+      {
+        "NUTS_country": "Norway",
+        "GLOBIOM_country": "Finland",
+        "km2": 598.85
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "CzechRep",
+        "km2": 568.67
+      },
+      {
+        "NUTS_country": "Spain",
+        "GLOBIOM_country": "France",
+        "km2": 568.22
+      },
+      {
+        "NUTS_country": "UK",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 554.59
+      },
+      {
+        "NUTS_country": "Switzerland",
+        "GLOBIOM_country": "Italy",
+        "km2": 535.31
+      },
+      {
+        "NUTS_country": "Slovakia",
+        "GLOBIOM_country": "Hungary",
+        "km2": 530.34
+      },
+      {
+        "NUTS_country": "Bulgaria",
+        "GLOBIOM_country": "Greece",
+        "km2": 527.13
+      },
+      {
+        "NUTS_country": "CzechRep",
+        "GLOBIOM_country": "Poland",
+        "km2": 524.43
+      },
+      {
+        "NUTS_country": "CzechRep",
+        "GLOBIOM_country": "Germany",
+        "km2": 520.6
+      },
+      {
+        "NUTS_country": "Romania",
+        "GLOBIOM_country": "Serbia-Monte",
+        "km2": 489.01
+      },
+      {
+        "NUTS_country": "Finland",
+        "GLOBIOM_country": "Norway",
+        "km2": 478.93
+      },
+      {
+        "NUTS_country": "Finland",
+        "GLOBIOM_country": "Sweden",
+        "km2": 478.45
+      },
+      {
+        "NUTS_country": "Serbia-Monte",
+        "GLOBIOM_country": "BosniaHerzg",
+        "km2": 475.45
+      },
+      {
+        "NUTS_country": "Spain",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 472.25
+      },
+      {
+        "NUTS_country": "Slovakia",
+        "GLOBIOM_country": "Poland",
+        "km2": 466.41
+      },
+      {
+        "NUTS_country": "Poland",
+        "GLOBIOM_country": "CzechRep",
+        "km2": 462.01
+      },
+      {
+        "NUTS_country": "France",
+        "GLOBIOM_country": "Belgium",
+        "km2": 454.52
+      },
+      {
+        "NUTS_country": "Serbia-Monte",
+        "GLOBIOM_country": "Romania",
+        "km2": 447.49
+      },
+      {
+        "NUTS_country": "Romania",
+        "GLOBIOM_country": "Ukraine",
+        "km2": 445.64
+      },
+      {
+        "NUTS_country": "Lithuania",
+        "GLOBIOM_country": "Latvia",
+        "km2": 424.08
+      },
+      {
+        "NUTS_country": "Ireland",
+        "GLOBIOM_country": "UK",
+        "km2": 423.72
+      },
+      {
+        "NUTS_country": "Belgium",
+        "GLOBIOM_country": "France",
+        "km2": 418.92
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "France",
+        "km2": 414.98
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "Netherlands",
+        "km2": 409.93
+      },
+      {
+        "NUTS_country": "Netherlands",
+        "GLOBIOM_country": "Germany",
+        "km2": 405.3
+      },
+      {
+        "NUTS_country": "Slovenia",
+        "GLOBIOM_country": "Croatia",
+        "km2": 401.25
+      },
+      {
+        "NUTS_country": "Latvia",
+        "GLOBIOM_country": "Lithuania",
+        "km2": 390.97
+      },
+      {
+        "NUTS_country": "Italy",
+        "GLOBIOM_country": "France",
+        "km2": 384.66
+      },
+      {
+        "NUTS_country": "France",
+        "GLOBIOM_country": "Italy",
+        "km2": 383.23
+      },
+      {
+        "NUTS_country": "Belgium",
+        "GLOBIOM_country": "Netherlands",
+        "km2": 378.47
+      },
+      {
+        "NUTS_country": "Hungary",
+        "GLOBIOM_country": "Slovakia",
+        "km2": 373.25
+      },
+      {
+        "NUTS_country": "France",
+        "GLOBIOM_country": "Switzerland",
+        "km2": 372.7
+      },
+      {
+        "NUTS_country": "Hungary",
+        "GLOBIOM_country": "Romania",
+        "km2": 370.81
+      },
+      {
+        "NUTS_country": "Poland",
+        "GLOBIOM_country": "Germany",
+        "km2": 369.36
+      },
+      {
+        "NUTS_country": "Switzerland",
+        "GLOBIOM_country": "France",
+        "km2": 369.19
+      },
+      {
+        "NUTS_country": "Bulgaria",
+        "GLOBIOM_country": "Romania",
+        "km2": 368.15
+      },
+      {
+        "NUTS_country": "Greece",
+        "GLOBIOM_country": "Bulgaria",
+        "km2": 360.6
+      },
+      {
+        "NUTS_country": "Serbia-Monte",
+        "GLOBIOM_country": "Bulgaria",
+        "km2": 359.29
+      },
+      {
+        "NUTS_country": "Poland",
+        "GLOBIOM_country": "Belarus",
+        "km2": 337.71
+      },
+      {
+        "NUTS_country": "Lithuania",
+        "GLOBIOM_country": "Belarus",
+        "km2": 334.88
+      },
+      {
+        "NUTS_country": "CzechRep",
+        "GLOBIOM_country": "Austria",
+        "km2": 330.93
+      },
+      {
+        "NUTS_country": "Austria",
+        "GLOBIOM_country": "CzechRep",
+        "km2": 324.92
+      },
+      {
+        "NUTS_country": "Serbia-Monte",
+        "GLOBIOM_country": "Albania",
+        "km2": 324
+      },
+      {
+        "NUTS_country": "Romania",
+        "GLOBIOM_country": "Hungary",
+        "km2": 324
+      },
+      {
+        "NUTS_country": "France",
+        "GLOBIOM_country": "Germany",
+        "km2": 318.33
+      },
+      {
+        "NUTS_country": "Poland",
+        "GLOBIOM_country": "Ukraine",
+        "km2": 313.77
+      },
+      {
+        "NUTS_country": "Austria",
+        "GLOBIOM_country": "Italy",
+        "km2": 307
+      },
+      {
+        "NUTS_country": "Italy",
+        "GLOBIOM_country": "Switzerland",
+        "km2": 297.8
+      },
+      {
+        "NUTS_country": "Poland",
+        "GLOBIOM_country": "Slovakia",
+        "km2": 296.89
+      },
+      {
+        "NUTS_country": "UK",
+        "GLOBIOM_country": "Ireland",
+        "km2": 292.03
+      },
+      {
+        "NUTS_country": "Bulgaria",
+        "GLOBIOM_country": "Turkey",
+        "km2": 290.61
+      },
+      {
+        "NUTS_country": "Croatia",
+        "GLOBIOM_country": "Hungary",
+        "km2": 277.39
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "Switzerland",
+        "km2": 277.28
+      },
+      {
+        "NUTS_country": "Latvia",
+        "GLOBIOM_country": "Estonia",
+        "km2": 275.2
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "Poland",
+        "km2": 272.1
+      },
+      {
+        "NUTS_country": "Hungary",
+        "GLOBIOM_country": "Austria",
+        "km2": 271.41
+      },
+      {
+        "NUTS_country": "BosniaHerzg",
+        "GLOBIOM_country": "Serbia-Monte",
+        "km2": 267.56
+      },
+      {
+        "NUTS_country": "Latvia",
+        "GLOBIOM_country": "RussianFed",
+        "km2": 261.85
+      },
+      {
+        "NUTS_country": "Macedonia",
+        "GLOBIOM_country": "Greece",
+        "km2": 257.73
+      },
+      {
+        "NUTS_country": "Austria",
+        "GLOBIOM_country": "Slovenia",
+        "km2": 245.03
+      },
+      {
+        "NUTS_country": "Serbia-Monte",
+        "GLOBIOM_country": "Croatia",
+        "km2": 242.9
+      },
+      {
+        "NUTS_country": "Italy",
+        "GLOBIOM_country": "Austria",
+        "km2": 237.47
+      },
+      {
+        "NUTS_country": "Hungary",
+        "GLOBIOM_country": "Croatia",
+        "km2": 237.18
+      },
+      {
+        "NUTS_country": "Romania",
+        "GLOBIOM_country": "MoldovaRep",
+        "km2": 236.85
+      },
+      {
+        "NUTS_country": "Sweden",
+        "GLOBIOM_country": "Finland",
+        "km2": 235.89
+      },
+      {
+        "NUTS_country": "Greece",
+        "GLOBIOM_country": "Albania",
+        "km2": 235.61
+      },
+      {
+        "NUTS_country": "Netherlands",
+        "GLOBIOM_country": "Belgium",
+        "km2": 234.94
+      },
+      {
+        "NUTS_country": "Bulgaria",
+        "GLOBIOM_country": "Serbia-Monte",
+        "km2": 233.26
+      },
+      {
+        "NUTS_country": "Slovenia",
+        "GLOBIOM_country": "Austria",
+        "km2": 232.24
+      },
+      {
+        "NUTS_country": "Estonia",
+        "GLOBIOM_country": "Latvia",
+        "km2": 228.79
+      },
+      {
+        "NUTS_country": "Poland",
+        "GLOBIOM_country": "RussianFed",
+        "km2": 227.18
+      },
+      {
+        "NUTS_country": "Lithuania",
+        "GLOBIOM_country": "RussianFed",
+        "km2": 218.91
+      },
+      {
+        "NUTS_country": "Croatia",
+        "GLOBIOM_country": "Serbia-Monte",
+        "km2": 218.82
+      },
+      {
+        "NUTS_country": "Serbia-Monte",
+        "GLOBIOM_country": "Macedonia",
+        "km2": 212.43
+      },
+      {
+        "NUTS_country": "Slovenia",
+        "GLOBIOM_country": "Italy",
+        "km2": 211.42
+      },
+      {
+        "NUTS_country": "Austria",
+        "GLOBIOM_country": "Hungary",
+        "km2": 208.71
+      },
+      {
+        "NUTS_country": "Turkey",
+        "GLOBIOM_country": "Greece",
+        "km2": 204.19
+      },
+      {
+        "NUTS_country": "Bulgaria",
+        "GLOBIOM_country": "Macedonia",
+        "km2": 197.25
+      },
+      {
+        "NUTS_country": "BosniaHerzg",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 189.72
+      },
+      {
+        "NUTS_country": "Slovakia",
+        "GLOBIOM_country": "CzechRep",
+        "km2": 186.28
+      },
+      {
+        "NUTS_country": "Macedonia",
+        "GLOBIOM_country": "Serbia-Monte",
+        "km2": 179.72
+      },
+      {
+        "NUTS_country": "Albania",
+        "GLOBIOM_country": "Greece",
+        "km2": 177.78
+      },
+      {
+        "NUTS_country": "CzechRep",
+        "GLOBIOM_country": "Slovakia",
+        "km2": 164.03
+      },
+      {
+        "NUTS_country": "Latvia",
+        "GLOBIOM_country": "Belarus",
+        "km2": 159.69
+      },
+      {
+        "NUTS_country": "Norway",
+        "GLOBIOM_country": "RussianFed",
+        "km2": 157.43
+      },
+      {
+        "NUTS_country": "Greece",
+        "GLOBIOM_country": "Macedonia",
+        "km2": 155.56
+      },
+      {
+        "NUTS_country": "Austria",
+        "GLOBIOM_country": "Switzerland",
+        "km2": 154.27
+      },
+      {
+        "NUTS_country": "Switzerland",
+        "GLOBIOM_country": "Austria",
+        "km2": 140.32
+      },
+      {
+        "NUTS_country": "Switzerland",
+        "GLOBIOM_country": "Germany",
+        "km2": 137.33
+      },
+      {
+        "NUTS_country": "Macedonia",
+        "GLOBIOM_country": "Bulgaria",
+        "km2": 136.76
+      },
+      {
+        "NUTS_country": "Switzerland",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 135.41
+      },
+      {
+        "NUTS_country": "Slovenia",
+        "GLOBIOM_country": "Hungary",
+        "km2": 129.84
+      },
+      {
+        "NUTS_country": "Belgium",
+        "GLOBIOM_country": "Germany",
+        "km2": 128.09
+      },
+      {
+        "NUTS_country": "Albania",
+        "GLOBIOM_country": "Macedonia",
+        "km2": 121.21
+      },
+      {
+        "NUTS_country": "Italy",
+        "GLOBIOM_country": "Slovenia",
+        "km2": 119.98
+      },
+      {
+        "NUTS_country": "Macedonia",
+        "GLOBIOM_country": "Albania",
+        "km2": 116.03
+      },
+      {
+        "NUTS_country": "Luxembourg",
+        "GLOBIOM_country": "Belgium",
+        "km2": 114.75
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "Luxembourg",
+        "km2": 114.38
+      },
+      {
+        "NUTS_country": "Hungary",
+        "GLOBIOM_country": "Serbia-Monte",
+        "km2": 111.06
+      },
+      {
+        "NUTS_country": "Estonia",
+        "GLOBIOM_country": "RussianFed",
+        "km2": 106.69
+      },
+      {
+        "NUTS_country": "Serbia-Monte",
+        "GLOBIOM_country": "Hungary",
+        "km2": 102.32
+      },
+      {
+        "NUTS_country": "Greece",
+        "GLOBIOM_country": "Turkey",
+        "km2": 102.13
+      },
+      {
+        "NUTS_country": "France",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 97.97
+      },
+      {
+        "NUTS_country": "Denmark",
+        "GLOBIOM_country": "Germany",
+        "km2": 91.33
+      },
+      {
+        "NUTS_country": "Belgium",
+        "GLOBIOM_country": "Luxembourg",
+        "km2": 83.58
+      },
+      {
+        "NUTS_country": "Hungary",
+        "GLOBIOM_country": "Ukraine",
+        "km2": 82.95
+      },
+      {
+        "NUTS_country": "Austria",
+        "GLOBIOM_country": "Slovakia",
+        "km2": 82.27
+      },
+      {
+        "NUTS_country": "Turkey",
+        "GLOBIOM_country": "Bulgaria",
+        "km2": 79.43
+      },
+      {
+        "NUTS_country": "Albania",
+        "GLOBIOM_country": "Serbia-Monte",
+        "km2": 77.88
+      },
+      {
+        "NUTS_country": "Poland",
+        "GLOBIOM_country": "Lithuania",
+        "km2": 75.5
+      },
+      {
+        "NUTS_country": "Lithuania",
+        "GLOBIOM_country": "Poland",
+        "km2": 69.82
+      },
+      {
+        "NUTS_country": "Italy",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 61.93
+      },
+      {
+        "NUTS_country": "Luxembourg",
+        "GLOBIOM_country": "Germany",
+        "km2": 61.3
+      },
+      {
+        "NUTS_country": "Albania",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 59.72
+      },
+      {
+        "NUTS_country": "RussianFed",
+        "GLOBIOM_country": "Finland",
+        "km2": 58.81
+      },
+      {
+        "NUTS_country": "Slovakia",
+        "GLOBIOM_country": "Austria",
+        "km2": 55.1
+      },
+      {
+        "NUTS_country": "Luxembourg",
+        "GLOBIOM_country": "France",
+        "km2": 46.04
+      },
+      {
+        "NUTS_country": "France",
+        "GLOBIOM_country": "Luxembourg",
+        "km2": 41.46
+      },
+      {
+        "NUTS_country": "Austria",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 40.25
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "Denmark",
+        "km2": 39.68
+      },
+      {
+        "NUTS_country": "Germany",
+        "GLOBIOM_country": "Belgium",
+        "km2": 37.68
+      },
+      {
+        "NUTS_country": "Ukraine",
+        "GLOBIOM_country": "Poland",
+        "km2": 22.07
+      },
+      {
+        "NUTS_country": "Spain",
+        "GLOBIOM_country": "Morocco",
+        "km2": 18.81
+      },
+      {
+        "NUTS_country": "Slovakia",
+        "GLOBIOM_country": "Ukraine",
+        "km2": 18.69
+      },
+      {
+        "NUTS_country": "Ukraine",
+        "GLOBIOM_country": "Romania",
+        "km2": 17.56
+      },
+      {
+        "NUTS_country": "Hungary",
+        "GLOBIOM_country": "Slovenia",
+        "km2": 15.22
+      },
+      {
+        "NUTS_country": "MoldovaRep",
+        "GLOBIOM_country": "Romania",
+        "km2": 15.19
+      },
+      {
+        "NUTS_country": "Belarus",
+        "GLOBIOM_country": "Lithuania",
+        "km2": 14.92
+      },
+      {
+        "NUTS_country": "Belarus",
+        "GLOBIOM_country": "Poland",
+        "km2": 10.56
+      },
+      {
+        "NUTS_country": "RussianFed",
+        "GLOBIOM_country": "Poland",
+        "km2": 9.18
+      },
+      {
+        "NUTS_country": "RussianFed",
+        "GLOBIOM_country": "Latvia",
+        "km2": 8.47
+      },
+      {
+        "NUTS_country": "RussianFed",
+        "GLOBIOM_country": "Estonia",
+        "km2": 8.07
+      },
+      {
+        "NUTS_country": "RussianFed",
+        "GLOBIOM_country": "Lithuania",
+        "km2": 6.5
+      },
+      {
+        "NUTS_country": "Belarus",
+        "GLOBIOM_country": "Latvia",
+        "km2": 6.31
+      },
+      {
+        "NUTS_country": "Ukraine",
+        "GLOBIOM_country": "Hungary",
+        "km2": 4.92
+      },
+      {
+        "NUTS_country": "Ukraine",
+        "GLOBIOM_country": "Slovakia",
+        "km2": 3.89
+      },
+      {
+        "NUTS_country": "Croatia",
+        "GLOBIOM_country": "NotAccounted",
+        "km2": 1.43
+      },
+      {
+        "NUTS_country": "RussianFed",
+        "GLOBIOM_country": "Norway",
+        "km2": 1.25
+      },
+      {
+        "NUTS_country": "Denmark",
+        "GLOBIOM_country": "Sweden",
+        "km2": 0.93
+      },
+      {
+        "NUTS_country": "Belarus",
+        "GLOBIOM_country": "Ukraine",
+        "km2": 0.48
+      },
+      {
+        "NUTS_country": "Ukraine",
+        "GLOBIOM_country": "MoldovaRep",
+        "km2": 0.32
+      },
+      {
+        "NUTS_country": "MoldovaRep",
+        "GLOBIOM_country": "Ukraine",
+        "km2": 0.29
+      },
+      {
+        "NUTS_country": "RussianFed",
+        "GLOBIOM_country": "Belarus",
+        "km2": 0.11
+      },
+      {
+        "NUTS_country": "Belarus",
+        "GLOBIOM_country": "RussianFed",
+        "km2": 0.07
+      }
+    ],
+    "luid_changed_km2": 13712.64,
+    "glob_nuts3_relabelled_km2": 43173.17,
+    "glob_nuts3_relabel_max_km": 20,
+    "glob_nuts3_none_km2": 18232.51,
+    "cells_with_several_glob_country": 30208,
+    "stop_bound_m": 25000,
+    "area_vs_simu_raster": {
+      "simu": {
+        "n": 14710,
+        "n_over_0.1pct": 0,
+        "excess_km2": 0,
+        "not_in_globiom": 0,
+        "max_ratio": 1
+      },
+      "zone": {
+        "n": 1005,
+        "n_over_0.1pct": 0,
+        "excess_km2": 0,
+        "not_in_globiom": 0,
+        "max_ratio": 1
+      }
+    }
+  },
+  "inputs": {
+    "vintage": {
+      "file": "data/aux_files/one_kmID_master_mapping_2026-08-12.parquet",
+      "sha256": "848fd2b9a63e901a0d9c2c2e4b44de7aabb4c1252994c77da85e2d817b8e43ae"
+    },
+    "template": {
+      "file": "data/aux_files/INSPIRE_Europe_buffer_1km.tif",
+      "sha256": "534e2f40582320ade6b222fbcde70d68ea614ab1f5d7d6f3f4679750fe0ae1a6"
+    },
+    "nuts": {
+      "file": "data/aux_files/NUTS_LAMASUS/shp_nuts.shp",
+      "sha256": "af4f6b16ff9e1d5f3b41f8c06cd6a33fcc119c15b57f8bb8728eaffad11992e9"
+    },
+    "capri": {
+      "file": "data/aux_files/CAPRI_NUTS/NUTS2SUP_NONuts2_TRNuts1_V5_2023.shp",
+      "sha256": "41f17368c21966597bd998354cf61ed91da54e07e42edc381e31d7ee1d1d5c0a"
+    },
+    "glob_regions": {
+      "file": "data/aux_files/GLOB_country_REGION59_REGION37_mapping.rds",
+      "sha256": "7d1726cc705fc1b327a9753742bc50c512094ee6560d9ae225e895b6540573c3"
+    },
+    "simu_table": {
+      "file": "data/aux_files/GLOBIOM_full_mapping.rds",
+      "sha256": "e71790662751bd33250c8e41bfe6b89853280ce79ef3b21aa8b9181678879a92"
+    },
+    "simu_raster": {
+      "file": "data/aux_files/GLOBIOM_SimUID_raster/w001001.adf",
+      "sha256": "30d880530e7a36ac846895ebbff4ea6f059efcb9e7a63d1eb3876068ad4a42a7"
+    }
+  },
+  "code": {
+    "commit": null,
+    "git_index_present": false,
+    "scripts": [
+      {
+        "file": "scripts/core/aux_codes/build_mapping_region_consistent_vintage.R",
+        "sha256": "542096307d116702832ed6a4dea7504f2491af4029f3e81db611f9e27febc173"
+      },
+      {
+        "file": "scripts/core/aux_codes/mapping_region_harmonization.R",
+        "sha256": "2d8169680f0dc9f39daf58d77b5feccb264a7f71ad25e3be945cf33caefa58a1"
+      }
+    ],
+    "host": "21564--133248-9pvzd",
+    "run_id": "mapping-20261127-7"
+  },
+  "tables": {
+    "NUTS0_TO_ISO3": {
+      "AD": "AND",
+      "AL": "ALB",
+      "AT": "AUT",
+      "BA": "BIH",
+      "BE": "BEL",
+      "BG": "BGR",
+      "CH": "CHE",
+      "CY": "CYP",
+      "CZ": "CZE",
+      "DE": "DEU",
+      "DK": "DNK",
+      "EE": "EST",
+      "EL": "GRC",
+      "ES": "ESP",
+      "FI": "FIN",
+      "FR": "FRA",
+      "GG": "GGY",
+      "GI": "GIB",
+      "HR": "HRV",
+      "HU": "HUN",
+      "IE": "IRL",
+      "IM": "IMN",
+      "IS": "ISL",
+      "IT": "ITA",
+      "JE": "JEY",
+      "LI": "LIE",
+      "LT": "LTU",
+      "LU": "LUX",
+      "LV": "LVA",
+      "MC": "MCO",
+      "ME": "MNE",
+      "MK": "MKD",
+      "MT": "MLT",
+      "NL": "NLD",
+      "NO": "NOR",
+      "OO": "GRC",
+      "PL": "POL",
+      "PT": "PRT",
+      "RO": "ROU",
+      "RS": "SRB",
+      "SE": "SWE",
+      "SI": "SVN",
+      "SK": "SVK",
+      "SM": "SMR",
+      "TR": "TUR",
+      "UK": "GBR",
+      "VA": "VAT",
+      "XK": "SRB"
+    },
+    "NUTS0_HOST": {
+      "IM": "UK",
+      "GG": "UK",
+      "JE": "UK",
+      "GI": "UK",
+      "MC": "FR",
+      "SM": "IT",
+      "VA": "IT",
+      "AD": "ES",
+      "LI": "CH",
+      "OO": "EL"
+    },
+    "NUTS0_TO_CAPRI": {
+      "AL": "AL",
+      "AT": "AT",
+      "BA": "BA",
+      "BE": "BL",
+      "BG": "BG",
+      "CH": null,
+      "CY": "CY",
+      "CZ": "CZ",
+      "DE": "DE",
+      "DK": "DK",
+      "EE": "EE",
+      "EL": "EL",
+      "ES": "ES",
+      "FI": "FI",
+      "FR": "FR",
+      "HR": "HR",
+      "HU": "HU",
+      "IE": "IR",
+      "IS": null,
+      "IT": "IT",
+      "LT": "LT",
+      "LU": "BL",
+      "LV": "LV",
+      "ME": "MO",
+      "MK": "MK",
+      "MT": "MT",
+      "NL": "NL",
+      "NO": "NO",
+      "PL": "PL",
+      "PT": "PT",
+      "RO": "RO",
+      "RS": "CS",
+      "SE": "SE",
+      "SI": "SI",
+      "SK": "SK",
+      "TR": "TR",
+      "UK": "UK",
+      "XK": "KO"
+    },
+    "NUTS0_NO_CAPRI": ["GI", "GG", "JE"],
+    "NUTS0_TO_GLOB": {
+      "AL": "Albania",
+      "AT": "Austria",
+      "BA": "BosniaHerzg",
+      "BE": "Belgium",
+      "BG": "Bulgaria",
+      "CH": "Switzerland",
+      "CY": "Cyprus",
+      "CZ": "CzechRep",
+      "DE": "Germany",
+      "DK": "Denmark",
+      "EE": "Estonia",
+      "EL": "Greece",
+      "ES": "Spain",
+      "FI": "Finland",
+      "FR": "France",
+      "HR": "Croatia",
+      "HU": "Hungary",
+      "IE": "Ireland",
+      "IS": "Iceland",
+      "IT": "Italy",
+      "LT": "Lithuania",
+      "LU": "Luxembourg",
+      "LV": "Latvia",
+      "ME": "Serbia-Monte",
+      "MK": "Macedonia",
+      "MT": "Malta",
+      "NL": "Netherlands",
+      "NO": "Norway",
+      "PL": "Poland",
+      "PT": "Portugal",
+      "RO": "Romania",
+      "RS": "Serbia-Monte",
+      "SE": "Sweden",
+      "SI": "Slovenia",
+      "SK": "Slovakia",
+      "TR": "Turkey",
+      "UK": "UK",
+      "XK": "Serbia-Monte"
+    },
+    "GLOB_NUTS3_MAX_M": 25000
+  },
+  "software": {
+    "R": "R version 4.5.3 (2026-03-11)",
+    "terra": "1.9.11",
+    "arrow": "23.0.1.2",
+    "data.table": "1.18.2.1",
+    "FNN": "1.1.4.1",
+    "gdal": "3.8.4",
+    "platform": "x86_64-pc-linux-gnu"
+  }
+}

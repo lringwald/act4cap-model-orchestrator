@@ -38,45 +38,51 @@ normalize_grid_resolution <- function(resolution = '10km') {
   paste0(res_num, 'km')
 }
 
-# Search for master mapping parquet across container, cluster FUSE mount, and local paths
-find_master_grid_parquet <- function(gamble_dir = NULL) {
-  aux_candidates <- unique(c(
-    if (!is.null(gamble_dir) && nzchar(gamble_dir)) file.path(gamble_dir, 'data', 'aux_files') else character(0),
-    if (nzchar(Sys.getenv('CASCADING_GAMBLE_DIR', ''))) file.path(Sys.getenv('CASCADING_GAMBLE_DIR'), 'data', 'aux_files') else character(0)
-  ))
-  for (aux_d in aux_candidates) {
-    if (is_accessible_dir(aux_d)) {
-      found <- list.files(aux_d, pattern = 'one_kmID_master_mapping_.*\\.parquet$', full.names = TRUE)
-      if (length(found) > 0) return(sort(found, decreasing = TRUE)[1])
-    }
-  }
-  return(NULL)
+# The 1 km master mapping a downscaling run used, read from that run's <prefix>_sources_metadata.csv ("Master Mapping
+# Grid"), so post-processing uses the same vintage as the downscaling. The newest-by-name search this replaces picked the
+# 2026-08-12 file on WKUBE while gamble-cascade pins 2026-11-27c (data-integrity P5: never mix versions).
+# The recorded path is used if it exists; otherwise the same file name must be in <gamble_dir>/data/aux_files.
+resolve_run_grid_mapping <- function(lu_file, gamble_dir = NULL) {
+  if (is.null(lu_file) || !nzchar(lu_file) || !file.exists(lu_file))
+    stop("resolve_run_grid_mapping: the downscaled land-use file is needed to find the run's mapping: '", lu_file, "'", call. = FALSE)
+  prefix <- sub("_lu_.*$", "", basename(lu_file))
+  src_f <- file.path(dirname(lu_file), paste0(prefix, "_sources_metadata.csv"))
+  if (!file.exists(src_f))
+    stop("resolve_run_grid_mapping: ", basename(src_f), " not found next to ", basename(lu_file),
+         "; cannot tell which master mapping the downscaling used.", call. = FALSE)
+  src <- data.table::fread(src_f, header = FALSE, fill = TRUE)
+  hit <- unique(src[V2 == "Master Mapping Grid", V3])
+  if (length(hit) != 1L)
+    stop(sprintf("resolve_run_grid_mapping: expected one 'Master Mapping Grid' entry in %s, found %d.", basename(src_f), length(hit)), call. = FALSE)
+  if (file.exists(hit)) return(hit)
+  alt <- if (!is.null(gamble_dir) && nzchar(gamble_dir)) file.path(gamble_dir, "data", "aux_files", basename(hit)) else NA_character_
+  if (!is.na(alt) && file.exists(alt)) return(alt)
+  stop(sprintf("resolve_run_grid_mapping: the run used %s, which is not available here (looked at %s and %s). No other vintage is substituted.",
+               basename(hit), hit, alt), call. = FALSE)
 }
 
-load_master_grid_lookup <- function(resolution = '10km', gamble_dir = NULL) {
+load_master_grid_lookup <- function(resolution = '10km', mapping_file) {
   res_label <- normalize_grid_resolution(resolution)
   id_col <- paste0('EEA_', res_label, 'ID')
   x_col  <- paste0('x_', res_label, 'ID')
   y_col  <- paste0('y_', res_label, 'ID')
+  if (missing(mapping_file) || is.null(mapping_file) || !file.exists(mapping_file))
+    stop('load_master_grid_lookup: mapping_file is required (resolve_run_grid_mapping()).', call. = FALSE)
 
-  tmp_cache <- file.path(tempdir(), sprintf('master_grid_%s_lookup.rds', res_label))
+  # Cache per mapping file and resolution (a cache keyed by resolution alone could serve another vintage)
+  tmp_cache <- file.path(tempdir(), sprintf('master_grid_%s_%s_lookup.rds', res_label, tools::file_path_sans_ext(basename(mapping_file))))
   if (file.exists(tmp_cache)) {
     return(readRDS(tmp_cache))
   }
-
-  latest_pq <- find_master_grid_parquet(gamble_dir)
-  if (is.null(latest_pq)) {
-    stop('Master grid mapping parquet (one_kmID_master_mapping_*.parquet) not found. Spatial GeoTIFF export cannot proceed.', call. = FALSE)
-  }
-  cli::cli_alert_info('Building {res_label} grid lookup from {basename(latest_pq)}...')
+  cli::cli_alert_info('Building {res_label} grid lookup from {basename(mapping_file)}...')
 
   if (!requireNamespace('arrow', quietly = TRUE)) {
     stop('Package arrow is required to read master grid mapping parquet.', call. = FALSE)
   }
 
   mg <- as.data.table(arrow::read_parquet(
-    latest_pq,
-    col_select = c(id_col, x_col, y_col),
+    mapping_file,
+    col_select = tidyselect::all_of(c(id_col, x_col, y_col)),
     memory_map = FALSE
   ))
   setnames(mg, c(id_col, x_col, y_col), c('grid_id', 'x_coord', 'y_coord'))
@@ -88,7 +94,6 @@ load_master_grid_lookup <- function(resolution = '10km', gamble_dir = NULL) {
   mg_u[, (x_col)  := x_coord]
   mg_u[, (y_col)  := y_coord]
 
-  # Cache in /tmp for subsequent calls within the same run
   tryCatch(saveRDS(mg_u, tmp_cache), error = function(e) NULL)
   return(mg_u)
 }
@@ -114,7 +119,7 @@ export_indicators_to_geotiff <- function(cell_dt,
                                          out_dir,
                                          prefix,
                                          years = NULL,
-                                         gamble_dir = NULL,
+                                         mapping_file,
                                          resolution = '10km') {
   if (!requireNamespace('terra', quietly = TRUE)) {
     stop('Package terra is required for GeoTIFF export.', call. = FALSE)
@@ -127,7 +132,7 @@ export_indicators_to_geotiff <- function(cell_dt,
   res_label <- normalize_grid_resolution(resolution)
   id_col <- paste0('EEA_', res_label, 'ID')
 
-  lookup <- load_master_grid_lookup(resolution = res_label, gamble_dir = gamble_dir)
+  lookup <- load_master_grid_lookup(resolution = res_label, mapping_file = mapping_file)
   if (is.null(lookup)) {
     stop('Master grid lookup parquet could not be resolved; GeoTIFF export aborted.', call. = FALSE)
   }
@@ -163,6 +168,15 @@ export_indicators_to_geotiff <- function(cell_dt,
       stop(sprintf(
         "Duplicate grid cell IDs (ns) found for year %s (%d duplicates); keys (ns, year) must be unique before rasterization.",
         yr, sum(duplicated(dt_yr$ns))
+      ), call. = FALSE)
+    }
+
+    # Cells the grid lookup does not know would vanish from the raster without notice: stop instead
+    unknown <- setdiff(dt_yr$ns, lookup$grid_id)
+    if (length(unknown) > 0) {
+      stop(sprintf(
+        "%d cell ID(s) for year %s are not in the %s grid lookup (e.g. %s); they would be dropped from the rasters.",
+        length(unknown), yr, res_label, paste(head(unknown, 5), collapse = ", ")
       ), call. = FALSE)
     }
 

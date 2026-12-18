@@ -6,19 +6,14 @@
 # =========================================================================
 
 suppressPackageStartupMessages({
-  library(httr)
+  library(curl)
   library(terra)
 })
+# Earthdata Login: credentials come from ~/.netrc or EARTHDATA_USER /
+# EARTHDATA_PASS (see scripts/core/earthdata_download.R). Never put them here.
+source("scripts/core/earthdata_download.R")
 
 # --- 1. Settings ---
-# NASA Earthdata Login Credentials
-earthdata_user <- Sys.getenv("EARTHDATA_USER", unset = "lringwald")
-earthdata_pass <- Sys.getenv("EARTHDATA_PASS", unset = "vWE75F_9#5m8ePU")
-
-if (earthdata_user == "" || earthdata_pass == "") {
-  stop("Earthdata credentials not found. Please set them in the script or via environment variables.")
-}
-
 dest_dir <- "data/01_raw/ssp_population_sedac"
 if (!dir.exists(dest_dir)) dir.create(dest_dir, recursive = TRUE)
 
@@ -32,54 +27,20 @@ aoi_ext <- ext(-12.0, 35.0, 34.0, 72.0)
 ssps <- c("ssp1", "ssp2", "ssp3", "ssp4", "ssp5")
 
 # --- 2. Define Download Function ---
+# SEDAC's own site was retired; the archive now lives on data.earthdata.nasa.gov
+# (CMR collection C3540932167-ESDIS). Projection archives are named
+# "...-rev01-proj-<ssp>-geotiff.zip" in CMR.
+# KNOWN PROVIDER ISSUE (checked 2026-11-26): every granule of this collection
+# links to "...-byr-geotiff.zip", and the "-proj-<ssp>-geotiff.zip" URLs
+# return HTTP 404. Until NASA fixes the archive, the downloads below fail
+# (reported per SSP). Report to SEDAC user services rather than using mirrors.
 download_sedac <- function(ssp, dest_folder) {
-  # SEDAC naming convention for GeoTIFF zip files for this dataset
-  # Note: You may need to verify the exact string if SEDAC updates their URL format
-  base_url <- "https://sedac.ciesin.columbia.edu/downloads/data/popdynamics/popdynamics-1-km-downscaled-pop-base-year-projection-ssp-2000-2100-rev01"
-  filename <- sprintf("popdynamics-1-km-downscaled-pop-base-year-projection-ssp-2000-2100-rev01-%s-geotiff.zip", ssp)
-  dl_url <- file.path(base_url, filename)
-  
-  zip_path <- file.path(dest_folder, filename)
-  
-  if (file.exists(zip_path)) {
-    cat(sprintf("  Skipping %s (already downloaded)\n", filename))
-    return(zip_path)
-  }
-  
-  # Retry loop for SEDAC connection timeouts
-  max_retries <- 3
-  attempt <- 1
-  success <- FALSE
-  
-  while(attempt <= max_retries && !success) {
-    cat(sprintf("  Attempt %d of %d: Authenticating and downloading %s from SEDAC...\n", attempt, max_retries, filename))
-    
-    response <- try({
-      GET(
-        dl_url,
-        authenticate(earthdata_user, earthdata_pass, type = "basic"),
-        write_disk(zip_path, overwrite = TRUE),
-        progress(),
-        timeout(600) # Increased timeout to 10 minutes for slow connections
-      )
-    }, silent = TRUE)
-    
-    if (!inherits(response, "try-error") && status_code(response) == 200) {
-      success <- TRUE
-      cat("  Download successful.\n")
-      return(zip_path)
-    } else {
-      cat(sprintf("  Attempt %d failed.\n", attempt))
-      if (file.exists(zip_path)) file.remove(zip_path)
-      attempt <- attempt + 1
-      if (attempt <= max_retries) Sys.sleep(5)
-    }
-  }
-  
-  if (!success) {
-    cat(sprintf("  Failed to download %s after %d attempts.\n", filename, max_retries))
-    return(NULL)
-  }
+  product  <- "popdynamics-1-km-downscaled-pop-base-year-projection-ssp-2000-2100-rev01"
+  base_url <- file.path("https://data.earthdata.nasa.gov/nasa-earth/human-dimensions/sedac-root/downloads/data/popdynamics", product)
+  filename <- sprintf("%s-proj-%s-geotiff.zip", product, ssp)
+  path <- earthdata_download(file.path(base_url, filename), file.path(dest_folder, filename))
+  if (is.null(path)) cat(sprintf("  Failed to download %s.\n", filename))
+  path
 }
 
 # --- 3. Execute Downloads and Crop ---

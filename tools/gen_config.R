@@ -36,9 +36,9 @@ scan_macro_outputs <- function(fallback_enums = character(0)) {
     # Order by extracted 8-digit date stamp desc, then alphabetical
     ord <- order(ifelse(grepl("^[0-9]{8}", files), substr(files, 1, 8), ""), files, decreasing = TRUE)
     files <- files[ord]
-    return(unique(c("latest", files, fallback_enums)))
+    return(unique(c(files, fallback_enums)))   # no "latest": INPUT_FILE must name a file (2026-12-18)
   }
-  if (length(fallback_enums) > 0) fallback_enums else "latest"
+  fallback_enums
 }
 
 scan_downscale_outputs <- function(fallback_enums = character(0)) {

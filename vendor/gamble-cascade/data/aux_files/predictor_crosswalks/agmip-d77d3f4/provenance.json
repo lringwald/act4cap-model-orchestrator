@@ -1,0 +1,71 @@
+{
+  "built": "2026-12-14 12:49:18 CET",
+  "builder": "scripts/gamble_core/build_predictor_crosswalks_legend.R",
+  "code_commit": "870bcbfcca4e0a6dab7bca60013b5b6e89cc1fda",
+  "code_dirty": true,
+  "legend_col": "AGMIP__level1",
+  "inputs": {
+    "predictor": {
+      "path": "G:/My Drive/R/gamble-core/output/prod_fits/agmip-d77d3f4/gamble_predictor.rds",
+      "sha256": "b7d0bca22780d0d6ed028bc875bb292aa83d5720b15ee7b4142533eb5c9fbc1e"
+    },
+    "design": {
+      "path": "G:/My Drive/R/gamble-core/output/designs/gprod-designs-2026-11-27b/pixel_model_inputs_AGMIP.rds",
+      "sha256": "9eb185ca10e5d45df13060c9c003bacfb955d4d4df2c53f30af465829b3641c7"
+    },
+    "thematic_mapping": {
+      "path": "data/aux_files/LUM_thematic_mapping_2026-12-04.csv",
+      "sha256": "96c6880f3b84ef9f69fea58fde5da3507194a140910774c6e9b4dc4b1e7faa35"
+    },
+    "start_map": {
+      "path": "../xw_inputs/agmip_start_maps_globiom_capri_isect.qs",
+      "sha256": "8957253cd707d6dc0ab4122c7e305dd9e12220c2d1d82366d56f0b5d65f8754d"
+    },
+    "targets": {
+      "path": "../xw_inputs/agmip_targets_globiom_capri_magnet.qs",
+      "sha256": "f0005e7ddd03f79282f5568ea890c058e598a3ce22df9b4b1ba19aeb5ecc5096"
+    },
+    "class_map_overrides": {
+      "path": "data/aux_files/predictor_crosswalks/agmip-d77d3f4_class_map_overrides.csv",
+      "sha256": "1448548bfc10598ff694725dc7e40a549185b8b5266df8755c8f34e368084b04",
+      "rules": 28
+    },
+    "input_space": {
+      "dir": "data/aux_files/predictor_crosswalks/input_space_AGMIP_10km_by_ISO3C_dsinputs-b15f277",
+      "sha256": "24411e985f67a9a34cbab175cc972dc2587a307478d76ff1b5bc08e5b43220dc"
+    }
+  },
+  "legend_vs_fit": {
+    "same_as_fit": false,
+    "fit_legend_sha256": "d7133c6c91806bddd4d0374bceceadb5733fda00624b786d95c2a34eb4dfb5c3",
+    "fit_legend": "data/aux_files/LUM_thematic_mapping_2026-11-26.csv",
+    "codes_differing": 0,
+    "differences": []
+  },
+  "no_choice_fold_check": null,
+  "fitted_classes_absent_from_run": [],
+  "groups": {
+    "col": "ISO3C",
+    "sliced": false,
+    "fitted_levels": ["PRT", "ESP", "IRL", "GBR", "FRA", "BEL", "NLD", "LUX", "DEU", "ITA", "DNK", "AUT", "SWE", "CZE", "HRV", "SVN", "POL", "FIN", "HUN", "SVK", "LVA", "LTU", "EST", "ROU", "GRC", "BGR"],
+    "regions": 29,
+    "regions_in_fit": 26,
+    "countries_in_run": ["AUT", "BEL", "BGR", "BLX", "CYP", "CZE", "DEU", "DNK", "ESP", "EST", "FIN", "FRA", "GBR", "GRC", "HRV", "HUN", "IRL", "ITA", "LTU", "LUX", "LVA", "MLT", "NLD", "POL", "PRT", "ROU", "SVK", "SVN", "SWE"],
+    "countries_in_fit_and_run": ["AUT", "BEL", "BGR", "CZE", "DEU", "DNK", "ESP", "EST", "FIN", "FRA", "GBR", "GRC", "HRV", "HUN", "IRL", "ITA", "LTU", "LUX", "LVA", "NLD", "POL", "PRT", "ROU", "SVK", "SVN", "SWE"],
+    "fitted_countries_not_in_run": [],
+    "run_countries_not_in_fit": ["BLX", "CYP", "MLT"],
+    "input_space_check": {
+      "units": 49718,
+      "units_without_input_space": 22,
+      "units_group_mismatch": 404,
+      "regions_with_mismatch": "BLX",
+      "mismatch_groups": ["BEL", "LUX"]
+    }
+  },
+  "counts": {
+    "classes": 28,
+    "by_method": {
+      "override": 28
+    }
+  }
+}

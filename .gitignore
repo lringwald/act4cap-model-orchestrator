@@ -20,7 +20,8 @@ vendor/*
 !vendor/ACT4CAPbiodiversity/
 !vendor/act4cap-swatplus/
 !vendor/act4cap-swatplus/**
-!vendor/cascade-core/
 !vendor/gamble-cascade/
 scratch/
 
+# Vendored gamble-cascade: every file of the pinned commit, including its Git LFS pointer files (*.parquet, *.tif, ...)
+!vendor/gamble-cascade/**

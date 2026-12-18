@@ -3,11 +3,13 @@
 # MODEL: AGMIP
 # ===============================================================
 
-# Enable the core downscaling phases — default RUN_PRIORS to FALSE for prior-free downscaling
+# Enable the core downscaling phases
 if (!exists("RUN_COMPILATION"))    RUN_COMPILATION    <- TRUE
 if (!exists("RUN_HARMONIZATION"))  RUN_HARMONIZATION  <- TRUE
 if (!exists("RUN_TRANSITIONS"))    RUN_TRANSITIONS    <- TRUE
-if (!exists("RUN_PRIORS"))         RUN_PRIORS         <- FALSE  # Prior module skipped: downscale without priors
+# Step 3.5 checks the GAMBLE predictor and records its provenance before the downscaling; it runs exactly when the
+# predictor is the prior source (AGMIP_PRIOR_SOURCE, pipelines/AGMIP/config.R), which the downscaling applies itself
+if (!exists("RUN_PRIORS"))         RUN_PRIORS         <- identical(Sys.getenv("AGMIP_PRIOR_SOURCE", "none"), "gamble_predictor")
 if (!exists("RUN_DS_LU"))          RUN_DS_LU          <- TRUE   # Run Land Use & Crop Area downscaling
 if (!exists("RUN_DS_LSU"))         RUN_DS_LSU         <- FALSE  # Skip LSU downscaling
 if (!exists("RUN_DS_ECONOMICS"))   RUN_DS_ECONOMICS   <- TRUE   # Run Production & Inputs downscaling

@@ -23,6 +23,18 @@ tryCatch(check_agent_rules('.'),
          error = function(e) message('>>> [rules] rulebook pin check failed: ', conditionMessage(e)))
 
 # 0. Resolve execution parameters from env or config.json
+# config/config.json may only set known knobs (config/knobs.json): a misspelt or retired key (e.g. MACRO_OUTPUT) would
+# otherwise be ignored without notice and the run would use a default instead.
+check_config_keys <- function(cfg_file = 'config/config.json', knobs_file = 'config/knobs.json') {
+  if (!file.exists(cfg_file)) return(invisible(TRUE))
+  known <- vapply(jsonlite::read_json(knobs_file)$knobs, function(k) k$name, character(1))
+  keys <- setdiff(names(jsonlite::read_json(cfg_file)), '_comment')
+  bad <- setdiff(keys, known)
+  if (length(bad)) stop(sprintf("%s sets unknown key(s): %s (known: config/knobs.json).", cfg_file, paste(bad, collapse = ', ')), call. = FALSE)
+  invisible(TRUE)
+}
+check_config_keys()
+
 get_param <- function(key, default = NULL) {
   val <- Sys.getenv(key, unset = '')
   if (nzchar(val)) return(val)
@@ -35,7 +47,7 @@ get_param <- function(key, default = NULL) {
 
 TASK              <- tolower(get_param('TASK', 'all'))
 MACRO_MODEL       <- tolower(get_param('MACRO_MODEL', 'globiom'))
-INPUT_FILE        <- get_param('INPUT_FILE', 'latest')
+INPUT_FILE        <- get_param('INPUT_FILE', '')   # required: file name, or model=file pairs (R/cascade_interface.R)
 CUSTOM_INPUT_FILE <- get_param('CUSTOM_INPUT_FILE', '')
 DOWNSCALE_OUTPUT  <- get_param('DOWNSCALE_OUTPUT', 'auto')
 SCENARIO          <- tolower(get_param('SCENARIO', 'base'))
@@ -54,10 +66,16 @@ VERSION_TAG      <- get_param('VERSION_TAG', '')
 WORK_DIR         <- get_param('WORK_DIR', '/mnt/wdrv/ACT4CAP-model-pipeline')
 OUTPUT_DIR       <- get_param('OUTPUT_DIR', '03_outputs')
 INPUT_DIR        <- get_param('INPUT_DIR', '00_inputs/macro_models')
-GAMBLE_DIR       <- get_param('CASCADING_GAMBLE_DIR', 'g:/My Drive/R/cascadinggamble-core')
+GAMBLE_DIR       <- get_param('CASCADING_GAMBLE_DIR', '')   # set by entrypoint.sh (vendored copy); required off the container
 SWATPLUS_DIR     <- get_param('SWATPLUS_DIR', 'vendor/act4cap-swatplus')
 BIODIVERSITY_DIR <- get_param('BIODIVERSITY_LINK_DIR', 'vendor/ACT4CAPbiodiversity')
-CASCADE_ENGINE_SOURCE <- tolower(get_param('CASCADE_ENGINE_SOURCE', 'live'))
+CASCADE_ENGINE_SOURCE <- tolower(get_param('CASCADE_ENGINE_SOURCE', 'vendored'))
+if (!identical(CASCADE_ENGINE_SOURCE, 'vendored'))
+  stop(sprintf("CASCADE_ENGINE_SOURCE='%s' is not supported: only 'vendored' (the gamble-cascade commit in vendor/gamble-cascade).",
+               CASCADE_ENGINE_SOURCE), call. = FALSE)
+if (!nzchar(GAMBLE_DIR))
+  stop("CASCADING_GAMBLE_DIR is not set: entrypoint.sh sets it to the vendored gamble-cascade; set it explicitly when running outside the container.",
+       call. = FALSE)
 
 # Auto-resolve working directory across cluster and Windows mount points
 work_dir_resolved <- WORK_DIR
@@ -71,10 +89,12 @@ if (startsWith(work_dir_resolved, "/mnt/wdrv") && .Platform$OS.type == "windows"
     cli_alert_success("Windows host detected: mapped cluster mount {WORK_DIR} to accelerator drive {mapped_w}")
     work_dir_resolved <- mapped_w
   } else {
-    cli_alert_info("Windows host detected with cluster mount path {WORK_DIR}. Using local workspace outputs.")
-    work_dir_resolved <- "."
+    stop(sprintf("WORK_DIR %s is not reachable from this Windows host (neither T: nor W: is mounted); set WORK_DIR explicitly.", WORK_DIR),
+         call. = FALSE)
   }
 }
+# Macro-model inputs are looked up under WORK_DIR/INPUT_DIR only (an absolute INPUT_DIR is used as given)
+if (!grepl("^(/|[A-Za-z]:)", INPUT_DIR)) INPUT_DIR <- file.path(work_dir_resolved, INPUT_DIR)
 
 # Resolve downscaling suite directory strictly (no silent fallback to unrelated dev checkouts)
 gamble_dir_resolved <- GAMBLE_DIR
@@ -84,17 +104,6 @@ if (startsWith(gamble_dir_resolved, "/mnt/wdrv") && .Platform$OS.type == "window
   } else if (is_accessible_dir("W:/ACT4CAP-model-pipeline")) {
     gamble_dir_resolved <- sub("^/mnt/wdrv/?", "W:/", gamble_dir_resolved)
   }
-}
-if (startsWith(CASCADE_ENGINE_SOURCE, "snapshot:")) {
-  snap_id <- sub("^snapshot:", "", CASCADE_ENGINE_SOURCE)
-  snap_path <- file.path(work_dir_resolved, "01_interimmodel", "snapshots", snap_id)
-  if (!is_accessible_dir(snap_path)) {
-    stop(sprintf(
-      "Requested CASCADE_ENGINE_SOURCE='%s' snapshot directory not found: '%s'. Silent fallback to live/dev checkouts is prohibited.",
-      CASCADE_ENGINE_SOURCE, snap_path
-    ), call. = FALSE)
-  }
-  gamble_dir_resolved <- snap_path
 }
 if (!is_accessible_dir(gamble_dir_resolved)) {
   stop(sprintf(
@@ -126,6 +135,17 @@ post_tokens <- post_tokens[nzchar(post_tokens)]
 swat_requested <- ('all' %in% post_tokens || 'swat' %in% post_tokens) && !('none' %in% post_tokens)
 bio_requested  <- ('all' %in% post_tokens || 'biodiversity' %in% post_tokens || 'bio' %in% post_tokens) && !('none' %in% post_tokens)
 run_swat_active <- swat_requested && RUN_SWAT
+# SWAT+ is held back until its redesign (review 2026-12-18): it has never run on WKUBE (job 22768 skipped every step
+# and reported template outputs), its cell values are the basin mean copied to every cell and year
+# (R/swat_interface.R), and its management step turns missing crop, date and fertiliser values into 0 and bare soil
+# into corn (vendor/act4cap-swatplus/4_prepare_mgt_files.py); the fertiliser band it reads is written by no producer.
+# ACT4CAP_SWAT_DEV=1 runs it for development only; its outputs are then not results.
+if (run_swat_active && !identical(Sys.getenv("ACT4CAP_SWAT_DEV"), "1")) {
+  stop(paste("SWAT+ is disabled until its redesign: its outputs are not cell-level results (basin mean copied to every",
+             "cell; missing inputs set to 0 or corn). Set RUN_SWAT=0 (or POSTMODELS=biodiversity); ACT4CAP_SWAT_DEV=1",
+             "runs it for development only."), call. = FALSE)
+}
+if (run_swat_active) cli::cli_alert_warning("ACT4CAP_SWAT_DEV=1: SWAT+ runs for development; its outputs are NOT results.")
 run_bio_active  <- bio_requested && RUN_BIODIVERSITY
 
 # Fail fast on declared post-model locations (before any downscaling work is spent)
@@ -456,29 +476,3 @@ cli_alert_success('All {total_jobs} requested job(s) completed across models [{p
 cli_alert_info('Subprocessing modules executed: SWAT+={fifelse(run_swat_active, "YES", "NO")}, Biodiversity Link={fifelse(run_bio_active, "YES", "NO")}')
 cli_alert_info('Output artifacts written to: {out_path}')
 
-# Freeze option: Archive immutable snapshot of the downscaling suite on cluster storage if requested
-if (CASCADE_ENGINE_SOURCE == "freeze" || get_param("FREEZE", "0") %in% c("1", "true", "TRUE", "yes")) {
-  freeze_tag <- if (nzchar(VERSION_TAG) && VERSION_TAG != "auto") VERSION_TAG else paste0("freeze_", RUN_DATE)
-  snapshot_dir <- file.path(work_dir_resolved, "01_interimmodel", "snapshots", freeze_tag)
-  if (!dir.exists(snapshot_dir)) {
-    cli_h2(sprintf("Freezing Downscaling Suite Snapshot -> %s", freeze_tag))
-    dir.create(snapshot_dir, recursive = TRUE)
-    # Copy gamble-cascade (excluding git objects, cache, and raw large inputs)
-    gamble_files <- list.files(gamble_dir_resolved, full.names = TRUE)
-    gamble_files <- gamble_files[!basename(gamble_files) %in% c(".git", "data", "intermediate", ".Rproj.user")]
-    file.copy(gamble_files, snapshot_dir, recursive = TRUE)
-    # Record freeze metadata
-    freeze_meta <- list(
-      frozen_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ"),
-      source_suite = gamble_dir_resolved,
-      models = models_to_run,
-      scenarios = scenarios_to_run,
-      run_date = RUN_DATE,
-      freeze_tag = freeze_tag
-    )
-    jsonlite::write_json(freeze_meta, file.path(snapshot_dir, "freeze_metadata.json"), pretty = TRUE, auto_unbox = TRUE)
-    cli_alert_success('Archived immutable reproducible snapshot to: {snapshot_dir}')
-  } else {
-    cli_alert_info('Snapshot directory already exists: {snapshot_dir}')
-  }
-}
