@@ -7,7 +7,7 @@ Always ask the user before dispatching.
 The image is built from REPO_REF of the public act4cap-model-orchestrator repository (Dockerfile; vendored
 gamble-cascade a0688b5 + cascade-core ab7fb7c, VENDOR_PROVENANCE.json). The project space is mounted at /mnt/wdrv:
     /mnt/wdrv/ACT4CAP-model-pipeline/00_inputs/macro_models/merged/   macro-model inputs (INPUT_FILE)
-    /mnt/wdrv/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade-data/<commit>/   large data files of the
+    /mnt/wdrv/ACT4CAP-model-pipeline/01_interimmodel/gamble-cascade-data/<data_folder>/   large data files of the
                                      vendored commit (121 of 175 uploaded 2026-12-18), placed when their sha256 matches
     /mnt/wdrv/ACT4CAP-model-pipeline/03_outputs/                      outputs (job folders tagged by model, input,
                                                                       date and TRIAL)

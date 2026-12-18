@@ -15,12 +15,37 @@
   "cascade_core_source": "submodule pin of external/cascade-core at the gamble_cascade_commit (on cascade-core main); installed by the Dockerfile",
   "gamble_core_commit": "1bccdd957c357d7af84f321f810274708854c8bf",
   "gamble_core_note": "not vendored: the AgMIP pipeline does not use it with AGMIP_PRIOR_SOURCE=none (default); the predictor route reads its fit and design from AGMIP_GAMBLE_PREDICTOR / AGMIP_GAMBLE_DESIGN, checked by sha256 in config.R",
-  "data_note": "data/ holds every file of the commit; Git LFS files are kept as pointers (sha256 + size) and placed from WORK_DIR/01_interimmodel/gamble-cascade-data/a0688b5 at run time only when they match (tools/place_lfs_data.py)",
+  "data_note": "data/ holds every file of the commit; Git LFS files are kept as pointers (sha256 + size) and placed from WORK_DIR/01_interimmodel/gamble-cascade-data/<data_folder> at run time only when they match (tools/place_lfs_data.py)",
   "method": "git archive of the commit and of the cascade-core pin with line-ending conversion and LFS smudging off: every file is byte-identical to its upstream blob",
   "synced_at": "2026-12-22T19:24:00Z",
   "grid_mapping": "one_kmID_master_mapping_2026-11-27c.parquet",
   "grid_mapping_sha256": "f8eeb16778398ad4636eb196cc9918b911c9253651ed66e8eefdda227793a033",
   "grid_mapping_note": "passed to gamble-cascade as AGMIP_GRID_MAPPING by R/cascade_interface.R; the vintage the 2026-12 AgMIP runs used (P:/globiom/Projects/DS_AgMIP/DS_results/outputs/agmip_runs_2026-12, sources_metadata.csv)",
   "previous_commit": "a0688b593c7e7be3fb8f9e274394707f9c0d2f09 (fix/agmip-output-root, PR #21; vendored 2026-12-18)",
-  "sync_note": "2026-12-22: only the three files that differ between a0688b5 and the new commit were replaced, each written from its git blob (byte-identical); all other files, the cascade-core pin and every data pointer are the same in both commits; compile_agmip_csv_data.R then replaced from e77d92c (cache keyed by CSV contents and code)."
+  "sync_note": "2026-12-22: only the three files that differ between a0688b5 and the new commit were replaced, each written from its git blob (byte-identical); all other files, the cascade-core pin and every data pointer are the same in both commits; compile_agmip_csv_data.R then replaced from e77d92c (cache keyed by CSV contents and code).",
+  "external_inputs": [
+    {
+      "path": "02_intermediate/all_PA_shares_merged.rds",
+      "sha256": "93026a3b895de8d9193cd377a65fb71af51b31fec7e716126f0cf04b44ccd323",
+      "size": 40749673
+    },
+    {
+      "path": "02_intermediate/ibiom_LUM_europe_1km_2000_EEA_1kmID_2026-11-26.rds",
+      "sha256": "479dec306520b2ba8c57ccbfb5648708ca3646ca695e02e4f3c1c14aaaddcd5d",
+      "size": 56486358
+    },
+    {
+      "path": "02_intermediate/ibiom_LUM_europe_1km_2010_EEA_1kmID_2026-11-26.rds",
+      "sha256": "a939732eb8d6aa745c91f967f6629c905a38c70118dc54b98f081ae06f027359",
+      "size": 56938713
+    },
+    {
+      "path": "02_intermediate/ibiom_LUM_europe_1km_2018_EEA_1kmID_2026-11-26.rds",
+      "sha256": "0d0f18c1e60fa8145b8c8b61f7dab944ab5f913c63f08d2629afeaeacb83c596",
+      "size": 56857745
+    }
+  ],
+  "external_inputs_note": "data files the pipeline reads that gamble-cascade keeps out of git (data/02_intermediate is gitignored): the iBIOM 1 km start maps of vintage 2026-11-26 (config.R start_map_vintage) and the protected-area shares. These are the files the December 2026 local AgMIP runs read (agmip_runs_2026-12 on P:). Placed from the per-commit data folder only when the sha256 matches; missing or different stops the job.",
+  "data_folder": "a0688b5",
+  "data_folder_note": "WORK_DIR/01_interimmodel/gamble-cascade-data/<data_folder>/ holds the engine data. data/ of e77d92c is identical to a0688b5 (git diff a0688b5 e77d92c -- data/ is empty), so the a0688b5 folder is used; every LFS file and external input is still checked by sha256 at run time."
 }

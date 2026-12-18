@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# entrypoint.sh â€” Act4Cap Integrated Downscaling & Environmental Routine
+# entrypoint.sh — Act4Cap Integrated Downscaling & Environmental Routine
 # =============================================================================
 # Entrypoint for the WKUBE routine container. Sources config defaults, parses
 # environment variable overrides, validates TASK, and invokes R/orchestrator.R.
@@ -116,16 +116,22 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
   echo ">>> gamble-cascade: vendored commit ${GC_COMMIT}"
   # Large data files are Git LFS pointers in the bundle; place the pinned contents from the work drive
   # (sha256 checked against each pointer; a mismatch stops the job, a missing file stays a pointer).
-  # Each vendored commit has its own data folder, WORK_DIR/01_interimmodel/gamble-cascade-data/<commit, 7 chars>/,
-  # holding exactly that commit's versions; the shared gamble-cascade/data that older jobs read is never overwritten.
-  GC_DATA="$WORK_DIR/01_interimmodel/gamble-cascade-data/${GC_COMMIT:0:7}"
+  # The engine data lives in WORK_DIR/01_interimmodel/gamble-cascade-data/<data_folder>/, named in VENDOR_PROVENANCE.json
+  # (data_folder: the commit whose data/ that folder holds; a later commit with identical data/ reuses it). The shared
+  # gamble-cascade/data that older jobs read is never used. Every file is checked by sha256 below, whatever the folder.
+  GC_DATA_FOLDER="$(python3 -c 'import json;print(json.load(open("/app/vendor/gamble-cascade/VENDOR_PROVENANCE.json")).get("data_folder",""))')"
+  if [ -z "$GC_DATA_FOLDER" ]; then
+    echo "ERROR: VENDOR_PROVENANCE.json names no data_folder for gamble-cascade ${GC_COMMIT}." >&2
+    exit 1
+  fi
+  GC_DATA="$WORK_DIR/01_interimmodel/gamble-cascade-data/${GC_DATA_FOLDER}"
   if [ ! -d "$GC_DATA" ]; then
     echo "ERROR: no data folder for the vendored gamble-cascade commit: $GC_DATA" >&2
     exit 1
   fi
   echo ">>> gamble-cascade data: $GC_DATA"
   if ! python3 /app/tools/place_lfs_data.py "$GC_DATA" /tmp/gamble-cascade-live/data \
-        /tmp/gamble-cascade-live/.lfs_placement.json; then
+        /tmp/gamble-cascade-live/.lfs_placement.json /app/vendor/gamble-cascade/VENDOR_PROVENANCE.json; then
     echo "ERROR: data in $GC_DATA does not match the vendored gamble-cascade commit ${GC_COMMIT}." >&2
     exit 1
   fi

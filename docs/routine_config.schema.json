@@ -186,7 +186,7 @@
       "CASCADE_ENGINE_SOURCE": {
         "type": "string",
         "title": "Cascade Engine Source Mode",
-        "description": "Cascade Engine Source Mode -- Only 'vendored': the gamble-cascade commit bundled in the image (vendor/gamble-cascade/VENDOR_PROVENANCE.json, with its cascade-core pin); its large data files are taken from WORK_DIR/01_interimmodel/gamble-cascade-data/<commit, 7 chars> only when their sha256 matches the commit's Git LFS pointers. The former 'live', 'freeze' and 'snapshot' modes ran unpinned code and were removed (2026-12-18).",
+        "description": "Cascade Engine Source Mode -- Only 'vendored': the gamble-cascade commit bundled in the image (vendor/gamble-cascade/VENDOR_PROVENANCE.json, with its cascade-core pin); its large data files are taken from WORK_DIR/01_interimmodel/gamble-cascade-data/<data_folder named in VENDOR_PROVENANCE.json> only when their sha256 matches the commit's Git LFS pointers and external_inputs. The former 'live', 'freeze' and 'snapshot' modes ran unpinned code and were removed (2026-12-18).",
         "default": "vendored",
         "enum": [
           "vendored"
