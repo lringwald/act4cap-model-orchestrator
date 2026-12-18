@@ -340,10 +340,28 @@ get_biodiversity <- function(data,
      rename("ns" = all_of(resolution))
    
    
+    # simu_share_in_eco is intersect_area / simu_area from a polygon overlay. In 25207 of 212669 SimUs the
+    # ecoregion pieces add up to slightly more than the SimU (at most +0.015%), an overlay precision artefact;
+    # convert_spatial_data stops on shares above 1. Those SimUs are scaled to sum to exactly 1; an excess above
+    # 0.1% is not a precision artefact and stops. SimUs summing below 1 (sea, no ecoregion) are kept (fix 2026-12-18).
+    eco_dt  <- eco_map_SimU %>% rename("GLOB_SimUID" = "ns") %>% as.data.table()
+    if (anyNA(eco_dt$simu_share_in_eco)) stop("eco_map_SimU: simu_share_in_eco has NA values", call. = FALSE)
+    eco_tot <- eco_dt[, .(share_sum = sum(simu_share_in_eco)), by = "GLOB_SimUID"]
+    if (any(eco_tot$share_sum > 1 + 1e-3)) {
+      stop("eco_map_SimU: ecoregion shares sum to more than 1.001 in ", sum(eco_tot$share_sum > 1 + 1e-3),
+           " SimUs (max ", signif(max(eco_tot$share_sum), 6), ")", call. = FALSE)
+    }
+    n_scaled <- sum(eco_tot$share_sum > 1)
+    if (n_scaled > 0) {
+      eco_dt[eco_tot, on = "GLOB_SimUID",
+             simu_share_in_eco := fifelse(i.share_sum > 1, simu_share_in_eco / i.share_sum, simu_share_in_eco)]
+      message(sprintf("eco_map_SimU: scaled ecoregion shares to sum to 1 in %d SimUs (max excess %.2g)",
+                      n_scaled, max(eco_tot$share_sum) - 1))
+    }
     eco_map <- convert_spatial_data(from_col = "GLOB_SimUID",
                                     to_col = resolution,
                                     int_cols = "simu_share_in_eco",
-                                    dt = eco_map_SimU %>% rename("GLOB_SimUID" = "ns") %>% as.data.table(),
+                                    dt = eco_dt,
                                     mg = mapping,
                                     keep_cols = "ecoregion") %>% 
       rename("ns" = all_of(resolution))
