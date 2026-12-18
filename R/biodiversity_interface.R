@@ -273,6 +273,19 @@ run_act4cap_biodiversity_postprocess <- function(model,
 
   cli_alert_info('Processing {nrow(luc_dt)} land-use transition records through ACT4CAPbiodiversity...')
 
+  # Every land class of the transitions must be in the package's AgMIP crosswalk (agmip_lc_class): a class missing there
+  # gets no BII/cSAR coefficient and its area drops out without notice. MAGNET's 2026-12 outputs carry OLD|FOR and
+  # *_other classes (about 1.18 million km2 of transitions into them in full_magnet_dec); how to classify them is open.
+  lc_cw <- local({ e <- new.env(); utils::data("agmip_lc_class", package = "ACT4CAPbiodiversity", envir = e); e$agmip_lc_class$LC })
+  unmapped <- luc_dt[!(from_class %in% lc_cw) | !(to_class %in% lc_cw)]
+  if (nrow(unmapped) > 0) {
+    um <- unique(c(setdiff(unmapped$from_class, lc_cw), setdiff(unmapped$to_class, lc_cw)))
+    km2 <- vapply(um, function(cl) sum(luc_dt[to_class == cl, value]), numeric(1))
+    stop(sprintf(
+      "Land classes of %s (%s) missing from the ACT4CAPbiodiversity AgMIP crosswalk (agmip_lc_class): %s. Their area would get no BII/cSAR coefficient. Add them to the crosswalk (a classification decision) before running biodiversity.",
+      toupper(model), scenario, paste(sprintf("%s (%.0f km2 into)", um, km2), collapse = ", ")), call. = FALSE)
+  }
+
   # 3. Derive Abandonment, Restoration, and Age Cohorts via get_abdlnd()
   abn_lu_dt <- tryCatch({
     ACT4CAPbiodiversity::get_abdlnd(

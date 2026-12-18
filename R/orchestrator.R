@@ -135,6 +135,17 @@ post_tokens <- post_tokens[nzchar(post_tokens)]
 swat_requested <- ('all' %in% post_tokens || 'swat' %in% post_tokens) && !('none' %in% post_tokens)
 bio_requested  <- ('all' %in% post_tokens || 'biodiversity' %in% post_tokens || 'bio' %in% post_tokens) && !('none' %in% post_tokens)
 run_swat_active <- swat_requested && RUN_SWAT
+# SWAT+ is held back until its redesign (review 2026-12-18): it has never run on WKUBE (job 22768 skipped every step
+# and reported template outputs), its cell values are the basin mean copied to every cell and year
+# (R/swat_interface.R), and its management step turns missing crop, date and fertiliser values into 0 and bare soil
+# into corn (vendor/act4cap-swatplus/4_prepare_mgt_files.py); the fertiliser band it reads is written by no producer.
+# ACT4CAP_SWAT_DEV=1 runs it for development only; its outputs are then not results.
+if (run_swat_active && !identical(Sys.getenv("ACT4CAP_SWAT_DEV"), "1")) {
+  stop(paste("SWAT+ is disabled until its redesign: its outputs are not cell-level results (basin mean copied to every",
+             "cell; missing inputs set to 0 or corn). Set RUN_SWAT=0 (or POSTMODELS=biodiversity); ACT4CAP_SWAT_DEV=1",
+             "runs it for development only."), call. = FALSE)
+}
+if (run_swat_active) cli::cli_alert_warning("ACT4CAP_SWAT_DEV=1: SWAT+ runs for development; its outputs are NOT results.")
 run_bio_active  <- bio_requested && RUN_BIODIVERSITY
 
 # Fail fast on declared post-model locations (before any downscaling work is spent)

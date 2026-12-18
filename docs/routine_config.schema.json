@@ -70,8 +70,8 @@
       "RUN_SWAT": {
         "type": "string",
         "title": "Run Water Quality Model (SWAT+)",
-        "description": "Run Water Quality Model (SWAT+) -- Whether to run SWAT+ water quality simulations (nutrient runoff, nitrogen and phosphorus leaching, streamflow, catchment sediment yield). Set to 1 for on, 0 for off.",
-        "default": "1",
+        "description": "Run Water Quality Model (SWAT+) -- Run the SWAT+ water-quality post-processor. Disabled until its redesign (review 2026-12-18): with RUN_SWAT=1 the run stops unless ACT4CAP_SWAT_DEV=1 is set for development, because its outputs are a basin mean copied to every cell and missing inputs are set to 0 or corn.",
+        "default": "0",
         "enum": [
           "1",
           "0"

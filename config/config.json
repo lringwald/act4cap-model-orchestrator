@@ -6,7 +6,7 @@
   "DOWNSCALE_OUTPUT": "auto",
   "POSTMODELS": "all",
   "SCENARIO": "base",
-  "RUN_SWAT": "1",
+  "RUN_SWAT": "0",
   "RUN_BIODIVERSITY": "1",
   "YEARS": "all",
   "RESOLUTION": "10km",
