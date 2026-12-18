@@ -116,9 +116,17 @@ if [ -n "$WORK_DIR" ] && [ -d "$(dirname "$WORK_DIR")" ]; then
   echo ">>> gamble-cascade: vendored commit ${GC_COMMIT}"
   # Large data files are Git LFS pointers in the bundle; place the pinned contents from the work drive
   # (sha256 checked against each pointer; a mismatch stops the job, a missing file stays a pointer).
-  if ! python3 /app/tools/place_lfs_data.py "$GAMBLE_TARGET/data" /tmp/gamble-cascade-live/data \
+  # Each vendored commit has its own data folder, WORK_DIR/01_interimmodel/gamble-cascade-data/<commit, 7 chars>/,
+  # holding exactly that commit's versions; the shared gamble-cascade/data that older jobs read is never overwritten.
+  GC_DATA="$WORK_DIR/01_interimmodel/gamble-cascade-data/${GC_COMMIT:0:7}"
+  if [ ! -d "$GC_DATA" ]; then
+    echo "ERROR: no data folder for the vendored gamble-cascade commit: $GC_DATA" >&2
+    exit 1
+  fi
+  echo ">>> gamble-cascade data: $GC_DATA"
+  if ! python3 /app/tools/place_lfs_data.py "$GC_DATA" /tmp/gamble-cascade-live/data \
         /tmp/gamble-cascade-live/.lfs_placement.json; then
-    echo "ERROR: data on $GAMBLE_TARGET/data does not match the vendored gamble-cascade commit ${GC_COMMIT}." >&2
+    echo "ERROR: data in $GC_DATA does not match the vendored gamble-cascade commit ${GC_COMMIT}." >&2
     exit 1
   fi
   # Intermediates are never shared between jobs: each job computes its own under its output folder.

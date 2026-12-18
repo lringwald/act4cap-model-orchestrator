@@ -15,7 +15,7 @@
   "cascade_core_source": "submodule pin of external/cascade-core at the gamble_cascade_commit (on cascade-core main); installed by the Dockerfile",
   "gamble_core_commit": "1bccdd957c357d7af84f321f810274708854c8bf",
   "gamble_core_note": "not vendored: the AgMIP pipeline does not use it with AGMIP_PRIOR_SOURCE=none (default); the predictor route reads its fit and design from AGMIP_GAMBLE_PREDICTOR / AGMIP_GAMBLE_DESIGN, checked by sha256 in config.R",
-  "data_note": "data/ holds every file of the commit; Git LFS files are kept as pointers (sha256 + size) and placed from WORK_DIR/01_interimmodel/gamble-cascade/data at run time only when they match (tools/place_lfs_data.py)",
+  "data_note": "data/ holds every file of the commit; Git LFS files are kept as pointers (sha256 + size) and placed from WORK_DIR/01_interimmodel/gamble-cascade-data/a0688b5 at run time only when they match (tools/place_lfs_data.py)",
   "method": "git archive of the commit and of the cascade-core pin with line-ending conversion and LFS smudging off: every file is byte-identical to its upstream blob",
   "synced_at": "2026-12-18T12:39:38Z",
   "grid_mapping": "one_kmID_master_mapping_2026-11-27c.parquet",
