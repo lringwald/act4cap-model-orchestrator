@@ -8,7 +8,14 @@
 # 4 copies logs, the average-annual HRU / landscape-unit / routing-unit / basin outputs and a checksum manifest
 #   to a new folder on the project drive, then compares the runs (compare.py)
 # The project drive is write-once, so the output folder carries the job ID.
+#
+# TEST=reweight (default): the reference run and the static re-weighted run (decision 2).
+# TEST=switch: the static re-weighted run and two runs that start at the reference fractions of units A and B and
+#   switch to the static fractions on 1 January of SIM_END_YEAR during the run (make_switch.py; decision 4: carry the
+#   state by switching land use inside one run). The clone starts at 0 ha in run_switch0 and 0.01 ha in run_switch_eps.
 set -euo pipefail
+TEST="${TEST:-reweight}"
+case "$TEST" in reweight|switch) ;; *) echo "ERROR: TEST must be reweight or switch, not '$TEST'" >&2; exit 1;; esac
 
 : "${WORK_DIR:?WORK_DIR not set}"
 : "${SIM_END_YEAR:?SIM_END_YEAR not set}"
@@ -22,12 +29,13 @@ else
   echo "ERROR: hostname '${HOSTNAME:-}' is not a WKUBE pod name; no job ID for the output folder" >&2; exit 1
 fi
 OUT="$WORK_DIR/03_outputs/swatplus_feasibility/job$JOB_ID"
+[ "$TEST" = switch ] && OUT="$WORK_DIR/03_outputs/swatplus_switch/job$JOB_ID"
 [ -e "$OUT" ] && { echo "ERROR: $OUT exists" >&2; exit 1; }
 LOCAL=/tmp/swat_feasibility
 rm -rf "$LOCAL"; mkdir -p "$LOCAL" "$OUT"
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$OUT/job.log"; }
 
-log "job $JOB_ID; source $SRC; simulated 1985-$SIM_END_YEAR; build $(cat /app/.build_id 2>/dev/null || echo unknown)"
+log "job $JOB_ID; test $TEST; source $SRC; simulated 1985-$SIM_END_YEAR; build $(cat /app/.build_id 2>/dev/null || echo unknown)"
 [ -f "$SRC/$EXE_NAME" ] && [ -d "$SRC/TxtInOut" ] || { log "ERROR: setup not found under $SRC"; exit 1; }
 
 # Input files only: the template TxtInOut also holds 122 output files of an earlier SWAT+ run (*.txt, *.csv,
@@ -59,13 +67,23 @@ log "copied $n_src files and the exe ($(du -sh "$LOCAL/TxtInOut_ref" | cut -f1))
 ( cd "$LOCAL" && find TxtInOut_ref -type f -regex '.*\.\(pcp\|tmp\|slr\|hmd\|wnd\)$' -printf '%s %p\n' | sort -k2 ) > "$OUT/manifest_weather_sizes.txt"
 cp "$HERE"/*.py "$HERE"/run.sh "$OUT/"
 
-python3 -I "$HERE/make_runs.py" "$LOCAL/TxtInOut_ref" "$LOCAL/run_ref" "$LOCAL/$EXE_NAME" "$SIM_END_YEAR" | tee -a "$OUT/job.log"
-python3 -I "$HERE/reweight.py" "$LOCAL/run_ref" "$LOCAL/run_test" "$OUT/changes.json" | tee -a "$OUT/job.log"
+if [ "$TEST" = reweight ]; then
+  python3 -I "$HERE/make_runs.py" "$LOCAL/TxtInOut_ref" "$LOCAL/run_ref" "$LOCAL/$EXE_NAME" "$SIM_END_YEAR" | tee -a "$OUT/job.log"
+  python3 -I "$HERE/reweight.py" "$LOCAL/run_ref" "$LOCAL/run_test" "$OUT/changes.json" | tee -a "$OUT/job.log"
+  RUNS=(run_ref run_test)
+else
+  [ "$SIM_END_YEAR" -ge 1986 ] || { log "ERROR: the switch test needs at least two years"; exit 1; }
+  python3 -I "$HERE/make_runs.py" "$LOCAL/TxtInOut_ref" "$LOCAL/run_ref" "$LOCAL/$EXE_NAME" "$SIM_END_YEAR" yearly | tee -a "$OUT/job.log"
+  python3 -I "$HERE/reweight.py" "$LOCAL/run_ref" "$LOCAL/run_static" "$OUT/changes.json" | tee -a "$OUT/job.log"
+  python3 -I "$HERE/make_switch.py" "$LOCAL/run_ref" "$LOCAL/run_static" "$LOCAL/run_switch0" "$OUT/changes.json" 0 "$SIM_END_YEAR" | tee -a "$OUT/job.log"
+  python3 -I "$HERE/make_switch.py" "$LOCAL/run_ref" "$LOCAL/run_static" "$LOCAL/run_switch_eps" "$OUT/changes.json" 0.01 "$SIM_END_YEAR" | tee -a "$OUT/job.log"
+  RUNS=(run_static run_switch0 run_switch_eps)  # run_ref is only the template for the others and is not run
+fi
 
 export WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" WINEPREFIX=/tmp/wineprefix_swatplus
 mkdir -p "$WINEPREFIX"
 log "wine: $(wine64 --version)"
-# set up the prefix once, so the two runs do not both initialise it
+# set up the prefix once, so the runs do not each initialise it
 wine64 wineboot --init > "$OUT/wineboot.log" 2>&1 || { log "ERROR: wineboot failed"; cat "$OUT/wineboot.log"; exit 1; }
 wineserver -w
 run_swat() {  # $1 = run folder name
@@ -75,35 +93,53 @@ run_swat() {  # $1 = run folder name
   t1=$(date +%s)
   echo "$1 exit=$rc seconds=$((t1 - t0))" > "$d/run_status.txt"
 }
-log "starting both runs"
-run_swat run_ref & p1=$!
-run_swat run_test & p2=$!
+log "starting ${#RUNS[@]} runs: ${RUNS[*]}"
+pids=()
+for r in "${RUNS[@]}"; do run_swat "$r" & pids+=($!); done
 # progress every 30 minutes: last simulated-day line of each run
-( while kill -0 $p1 2>/dev/null || kill -0 $p2 2>/dev/null; do
+any_alive() { local p; for p in "${pids[@]}"; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+( while any_alive; do
     sleep 1800
-    for r in run_ref run_test; do
+    for r in "${RUNS[@]}"; do
       echo "$(date -u +%FT%TZ) $r: $(tr '\r' '\n' < "$LOCAL/$r/swat_stdout.log" 2>/dev/null | grep -a 'Simulation' | tail -1)"
     done
   done ) >> "$OUT/progress.log" &
 prog=$!
-wait $p1 $p2 || true
+wait "${pids[@]}" || true
 kill $prog 2>/dev/null || true
 
 status=0
-for r in run_ref run_test; do
+for r in "${RUNS[@]}"; do
   d="$LOCAL/$r"; mkdir -p "$OUT/$r"
   cat "$d/run_status.txt" | tee -a "$OUT/job.log"
   grep -q "exit=0" "$d/run_status.txt" || status=1
   tr '\r' '\n' < "$d/swat_stdout.log" | grep -a -v -E '^\s*Original Simulation' > "$OUT/$r/swat_stdout_trimmed.log" || true
-  for f in "$d"/__warnings.txt "$d"/simulation.out "$d"/files_out.out "$d"/hru_*_aa.csv "$d"/lsunit_*_aa.csv "$d"/ru_aa.csv "$d"/basin_*_aa.csv "$d"/run_status.txt; do
-    [ -s "$f" ] && cp "$f" "$OUT/$r/"
+  for f in "$d"/__warnings.txt "$d"/simulation.out "$d"/files_out.out "$d"/hru_*_aa.csv "$d"/lsunit_*_aa.csv "$d"/ru_aa.csv "$d"/basin_*_aa.csv "$d"/run_status.txt \
+           "$d"/hru_*_yr.csv "$d"/lsunit_*_yr.csv "$d"/ru_yr.csv "$d"/lu_change_out.txt; do
+    if [ -s "$f" ]; then cp "$f" "$OUT/$r/"; fi
   done
-  for f in time.sim print.prt file.cio hru.con hru-data.hru rout_unit.ele rout_unit.def ls_unit.ele ls_unit.def object.cnt; do
-    cp "$d/$f" "$OUT/$r/input_$f"
+  for f in time.sim print.prt file.cio hru.con hru-data.hru rout_unit.ele rout_unit.def ls_unit.ele ls_unit.def object.cnt \
+           scen_lu.dtl scen_dtl.upd switch.json; do
+    if [ -f "$d/$f" ]; then cp "$d/$f" "$OUT/$r/input_$f"; fi
+  done
+  for f in "$d"/lsu_*.ele "$d"/ru_*.ele; do  # switch files (an unmatched pattern stays literal and is skipped)
+    if [ -f "$f" ]; then cp "$f" "$OUT/$r/input_$(basename "$f")"; fi
   done
 done
-[ "$status" = 0 ] || { log "ERROR: a SWAT+ run failed; see run_*/swat_stdout_trimmed.log"; exit 1; }
 
 log "comparing"
-python3 -I "$HERE/compare.py" "$LOCAL/run_ref" "$LOCAL/run_test" "$OUT/changes.json" "$OUT" | tee -a "$OUT/job.log"
+if [ "$TEST" = reweight ]; then
+  [ "$status" = 0 ] || { log "ERROR: a SWAT+ run failed; see run_*/swat_stdout_trimmed.log"; exit 1; }
+  python3 -I "$HERE/compare.py" "$LOCAL/run_ref" "$LOCAL/run_test" "$OUT/changes.json" "$OUT" | tee -a "$OUT/job.log"
+else
+  grep -q "exit=0" "$LOCAL/run_static/run_status.txt" || { log "ERROR: the static run failed; nothing to compare with"; exit 1; }
+  for r in run_switch0 run_switch_eps; do
+    if grep -q "exit=0" "$LOCAL/$r/run_status.txt"; then
+      python3 -I "$HERE/compare_switch.py" "$LOCAL/run_static" "$LOCAL/$r" "$OUT/changes.json" "$OUT" | tee -a "$OUT/job.log"
+    else
+      log "$r failed: $(cat "$LOCAL/$r/run_status.txt"); see $r/swat_stdout_trimmed.log"
+    fi
+  done
+  [ "$status" = 0 ] || { log "ERROR: at least one SWAT+ run failed"; exit 1; }
+fi
 log "done; outputs in $OUT"

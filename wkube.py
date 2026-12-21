@@ -2,6 +2,7 @@
 
     accli dispatch act4cap27 trial -f wkube.py
     accli dispatch act4cap27 swat_feasibility -f wkube.py
+    accli dispatch act4cap27 swat_switch -f wkube.py
 
 Always ask the user before dispatching.
 
@@ -73,3 +74,12 @@ swat_feasibility = routine("SWAT+ HRU re-weighting feasibility test", {
     "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
     "SIM_END_YEAR": "1985",
 }, cores=4, ram_gb=24, hours=24, command="/app/tools/swat_feasibility/run.sh", local_gb=40)
+
+# Land-use switch test, 2026-12-21 (decision 4: carry the model state by switching HRU fractions inside one run).
+# Three runs at once (static re-weighted, switch with the clone at 0 ha and at 0.01 ha), 1985-1986, switch on
+# 1986-01-01. Each run took about 5 GB in job 28794, so 32 GB.
+swat_switch = routine("SWAT+ land-use switch test", {
+    "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
+    "SIM_END_YEAR": "1986",
+    "TEST": "switch",
+}, cores=4, ram_gb=32, hours=24, command="/app/tools/swat_feasibility/run.sh", local_gb=40)

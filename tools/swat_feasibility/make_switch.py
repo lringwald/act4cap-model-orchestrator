@@ -1,0 +1,116 @@
+"""Build a land-use switch run for the SWAT+ state-carrying test (decision 4 of the SWAT+ redesign, 2026-12-21).
+
+SWAT+ rev 61 can change HRU areas during a run: the scenario decision table (scen_lu.dtl, switched on by
+scen_dtl.upd) has an action hru_fr_update that reads new ls_unit.ele and rout_unit.ele files and resets every HRU
+area to bsn_frac * the land area in object.cnt (src/hru_fr_change.f90). HRUs keep their own soil, water and
+nutrient state, so a scenario can switch land use inside one continuous run instead of restarting from a state.
+
+This script copies the static re-weighted run (reweight.py output) and puts units A and B back to their reference
+fractions, with the cloned HRU at <clone area> ha. On 1 January of <switch year> the table switches every HRU to the
+static run's fractions. Unit C is renormalised from the start in both runs (a template repair, not a switch).
+
+The table is evaluated for every HRU every day (time_control.f90), and scen_dtl.upd's max_hits is not used, so it
+is tied to one HRU through a land_use condition on a management name that only that HRU has; it fires once.
+
+usage: python make_switch.py <ref run> <static run> <out run> <changes.json> <clone area ha> <switch year>
+"""
+import json, shutil, sys
+from pathlib import Path
+import pandas as pd
+
+REF, STATIC, OUT, CHG = map(Path, sys.argv[1:5])
+CLONE_AREA, YEAR = float(sys.argv[5]), int(sys.argv[6])
+chg = json.loads(CHG.read_text())
+A, B = chg["unit_A"], chg["unit_B"]
+CLONE = chg["clone"]["id"]
+ref_area = {int(k): v for k, v in chg["area_ref"].items()}  # every HRU of units A and B, reference areas
+assert CLONE not in ref_area
+LSU_UPD, RU_UPD = f"lsu_{YEAR}.ele", f"ru_{YEAR}.ele"  # hru_fr_change takes names of at most 25 characters
+
+if OUT.exists():
+    sys.exit(f"{OUT} exists; refusing to overwrite")
+
+
+def lines(run, name):
+    return (run / name).read_text().splitlines()
+
+
+def by_id(ls):
+    return {int(l.split()[0]): k for k, l in enumerate(ls) if l.split() and l.split()[0].isdigit()}
+
+
+total = float(lines(STATIC, "object.cnt")[2].split()[1])  # ls_area, the land area hru_fr_change multiplies by
+unit_b_area = float([l for l in lines(STATIC, "ls_unit.def") if l.split() and l.split()[0] == str(B)][0].split()[2])
+
+shutil.copytree(STATIC, OUT)
+
+# 1 start state: units A and B at reference fractions, the clone at CLONE_AREA
+for name in ("hru.con", "ls_unit.ele", "rout_unit.ele"):
+    out, ref = lines(OUT, name), lines(REF, name)
+    io, ir = by_id(out), by_id(ref)
+    for h in ref_area:
+        out[io[h]] = ref[ir[h]]
+    p = out[io[CLONE]].split()
+    if name == "hru.con":
+        p[3] = f"{CLONE_AREA:.5f}"
+    elif name == "ls_unit.ele":
+        p[4], p[5] = f"{CLONE_AREA / total:.8E}", f"{CLONE_AREA / unit_b_area:.8f}"
+    else:
+        p[4] = f"{CLONE_AREA / unit_b_area:.8E}"
+    out[io[CLONE]] = "  ".join(p)
+    (OUT / name).write_text("\n".join(out) + "\n")
+
+# 2 switch files: the static run's fractions; bsn_frac recomputed from hru.con areas at 8 digits, because after the
+#   switch SWAT+ takes every HRU's area from bsn_frac (the template writes it with 5)
+con = pd.read_csv(STATIC / "hru.con", sep=r"\s+", skiprows=1, engine="python").set_index("id").area
+lsu = lines(STATIC, "ls_unit.ele")
+for k, l in enumerate(lsu):
+    p = l.split()
+    if p and p[0].isdigit() and p[2] == "hru":
+        p[4] = f"{con[int(p[3])] / total:.8E}"
+        lsu[k] = "  ".join(p)
+(OUT / LSU_UPD).write_text("\n".join(lsu) + "\n")
+shutil.copy2(STATIC / "rout_unit.ele", OUT / RU_UPD)
+
+# 3 trigger HRU: the first HRU outside units A, B and C whose management name no other HRU has
+hd = pd.read_csv(STATIC / "hru-data.hru", sep=r"\s+", skiprows=1, engine="python")
+touched = set(ref_area) | {CLONE} | set(chg["unit_C_hrus"])
+counts = hd.lu_mgt.value_counts()
+cand = hd[hd.lu_mgt.map(counts).eq(1) & ~hd.id.isin(touched)]
+assert len(cand), "no HRU with a unique management name"
+trig = cand.iloc[0]
+
+dtl = [
+    f"scen_lu.dtl: HRU fraction switch on {YEAR}-01-01 (act4cap feasibility test, make_switch.py)",
+    "1",
+    "",
+    "name                     conds      alts      acts",
+    f"fr_switch_{YEAR}              3         1         1",
+    "var             obj   obj_num           lim_var    lim_op     lim_const      alt1",
+    f"year_cal        hru         0              null         -    {YEAR:>10.1f}         =",
+    "jday            hru         0              null         -           1.0         =",
+    f"land_use        hru         0  {trig.lu_mgt:>16}         -           0.0         =",
+    "act_typ         obj   obj_num              name    option         const    const2            fp   outcome",
+    f"hru_fr_update   hru         0     fr_switch  {LSU_UPD:>16}           0.0       0.0  {RU_UPD:>16}         y",
+    "",
+]
+(OUT / "scen_lu.dtl").write_text("\n".join(dtl) + "\n")
+upd = ["scen_dtl.upd: scenario decision tables in use (make_switch.py)", "1",
+       "max_hits   typ          dtbl", f"1          lu_change    fr_switch_{YEAR}"]
+(OUT / "scen_dtl.upd").write_text("\n".join(upd) + "\n")
+
+# 4 file.cio: the third decision-table file is the scenario table
+cio = lines(OUT, "file.cio")
+k = [i for i, l in enumerate(cio) if l.startswith("decision_table")]
+assert len(k) == 1
+p = cio[k[0]].split()
+assert p[1:4] == ["lum.dtl", "res_rel.dtl", "null"], p
+p[3] = "scen_lu.dtl"
+cio[k[0]] = "".join(f"{t:<18}" for t in p)
+(OUT / "file.cio").write_text("\n".join(cio) + "\n")
+
+info = {"switch_year": YEAR, "clone_area_start_ha": CLONE_AREA, "trigger_hru": int(trig.id),
+        "trigger_lu_mgt": trig.lu_mgt, "lsu_file": LSU_UPD, "ru_file": RU_UPD, "ls_area_ha": total}
+(OUT / "switch.json").write_text(json.dumps(info, indent=1))
+print(f"{OUT.name}: units {A}, {B} at reference fractions, clone {CLONE} at {CLONE_AREA} ha; switch to the static "
+      f"fractions on {YEAR}-01-01, triggered by HRU {trig.id} ({trig.lu_mgt})")

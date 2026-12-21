@@ -142,6 +142,7 @@ new_unit_area = dict(unit_area)
 dC = con[con.unit == UNIT_C]
 new_unit_area[UNIT_C] = float(dC.area.sum())
 changes["unit_C_area_ref"], changes["unit_C_area_test"] = unit_area[UNIT_C], new_unit_area[UNIT_C]
+changes["unit_C_hrus"] = [int(i) for i in dC.id]
 # bsn_frac denominator: ls_area in object.cnt (the template's bsn_frac = HRU area / ls_area, e.g. 42200 / 3.3643E-5)
 total = float(read_lines("object.cnt")[2].split()[1])
 
