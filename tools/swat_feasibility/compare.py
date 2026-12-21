@@ -28,6 +28,16 @@ RU_FILE = "ru_aa"
 result = {"units": {"A": A, "B": B, "C": C}, "clone": CLONE, "missing": []}
 
 
+def ru_ids(run):
+    """routing-unit name -> id from that run's rout_unit.def."""
+    m = {}
+    for ln in (run / "rout_unit.def").read_text().splitlines()[2:]:
+        p = ln.split()
+        if len(p) >= 2 and p[0].isdigit():
+            m[p[1]] = int(p[0])
+    return m
+
+
 def out_csv(run, name):
     f = run / f"{name}.csv"
     if not f.exists() or f.stat().st_size == 0:
@@ -35,8 +45,14 @@ def out_csv(run, name):
         return None
     d = pd.read_csv(f, skiprows=[0, 2], skipinitialspace=True)
     d.columns = [c.strip() for c in d.columns]
-    if "unit" not in d.columns or "name" not in d.columns:
-        raise SystemExit(f"{f}: no unit/name columns: {list(d.columns)[:10]}")
+    if "name" not in d.columns:
+        raise SystemExit(f"{f}: no name column: {list(d.columns)[:10]}")
+    if "unit" not in d.columns:
+        # ru_aa.csv has no unit column: map its names to ids with that run's rout_unit.def (rtu00010 is id 1)
+        ids = d["name"].astype(str).str.strip().map(ru_ids(run))
+        if ids.isna().any():
+            raise SystemExit(f"{f}: names not in rout_unit.def: {d['name'][ids.isna()].head().tolist()}")
+        d.insert(0, "unit", ids.astype(int))
     num = list(d.columns[list(d.columns).index("name") + 1:])
     d[num] = d[num].apply(pd.to_numeric, errors="coerce")
     return d.set_index("unit")[num]
