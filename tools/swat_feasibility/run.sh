@@ -30,12 +30,29 @@ log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$OUT/job.log"; }
 log "job $JOB_ID; source $SRC; simulated 1985-$SIM_END_YEAR; build $(cat /app/.build_id 2>/dev/null || echo unknown)"
 [ -f "$SRC/$EXE_NAME" ] && [ -d "$SRC/TxtInOut" ] || { log "ERROR: setup not found under $SRC"; exit 1; }
 
-log "copying TxtInOut to local disk"
-cp -a "$SRC/TxtInOut" "$LOCAL/TxtInOut_ref"
-cp -a "$SRC/$EXE_NAME" "$LOCAL/"
-n_src=$(find "$SRC/TxtInOut" -type f | wc -l); n_loc=$(find "$LOCAL/TxtInOut_ref" -type f | wc -l)
-log "copied $n_loc of $n_src files ($(du -sh "$LOCAL/TxtInOut_ref" | cut -f1))"
-[ "$n_src" = "$n_loc" ] || { log "ERROR: file count differs"; exit 1; }
+# Input files only: the template TxtInOut also holds 122 output files of an earlier SWAT+ run (*.txt, *.csv,
+# checker.out; file.cio references none of them). Job 28746 lost 1.5 h on a plain cp -a and then failed on five of
+# those files (Input/output error on /mnt/wdrv), so every file is copied on its own, retried and size-checked.
+copy_file() {  # $1 source, $2 target; 3 attempts of at most 5 minutes, size must match
+  local a
+  for a in 1 2 3; do
+    if timeout 300 cp "$1" "$2" 2>>"$OUT/copy_errors.log" && [ "$(stat -c%s "$1")" = "$(stat -c%s "$2")" ]; then return 0; fi
+    echo "$(date -u +%FT%TZ) attempt $a failed: $1" >> "$OUT/copy_errors.log"; sleep 10
+  done
+  return 1
+}
+mkdir -p "$LOCAL/TxtInOut_ref"
+( cd "$SRC/TxtInOut" && find . -maxdepth 1 -type f ! -name '*.txt' ! -name '*.csv' ! -name '*.out' -printf '%f\n' | sort ) > "$LOCAL/inputs.lst"
+n_src=$(wc -l < "$LOCAL/inputs.lst"); n_old=$(cd "$SRC/TxtInOut" && find . -maxdepth 1 -type f \( -name '*.txt' -o -name '*.csv' -o -name '*.out' \) | wc -l)
+log "copying $n_src input files to local disk (leaving out $n_old old output files)"
+failed=(); i=0
+while read -r f; do
+  copy_file "$SRC/TxtInOut/$f" "$LOCAL/TxtInOut_ref/$f" || failed+=("$f")
+  i=$((i + 1)); [ $((i % 1000)) = 0 ] && log "copied $i of $n_src files"
+done < "$LOCAL/inputs.lst"
+copy_file "$SRC/$EXE_NAME" "$LOCAL/$EXE_NAME" || failed+=("$EXE_NAME")
+[ ${#failed[@]} = 0 ] || { log "ERROR: ${#failed[@]} files not copied: ${failed[*]}"; exit 1; }
+log "copied $n_src files and the exe ($(du -sh "$LOCAL/TxtInOut_ref" | cut -f1))"
 
 # provenance: sha256 of the exe and every non-weather file, size of every weather file
 ( cd "$LOCAL" && sha256sum "$EXE_NAME" && find TxtInOut_ref -type f ! -regex '.*\.\(pcp\|tmp\|slr\|hmd\|wnd\)$' -print0 | sort -z | xargs -0 sha256sum ) > "$OUT/manifest_sha256.txt"

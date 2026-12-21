@@ -67,8 +67,9 @@ trial = routine("trial GLOBIOM base, pinned engine (PR #2)", {
 # HRU re-weighting feasibility test, 2026-12-21 (decision 2 of the SWAT+ redesign; tools/swat_feasibility/run.sh).
 # Reference and re-weighted copies of the template setup, simulated 1985 under wine64 at the same time.
 # Sizing: one desktop core ran about 60 s per simulated day with 5 GB per run (2026-12-19), so about 6 h per run;
-# the setup is 11.4 GB, copied to local disk once and shared by both runs.
+# the setup is 11.4 GB, copied to local disk once and shared by both runs. Job 28746 peaked at 15.8 GB during the copy,
+# so 24 GB.
 swat_feasibility = routine("SWAT+ HRU re-weighting feasibility test", {
     "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
     "SIM_END_YEAR": "1985",
-}, cores=4, ram_gb=16, hours=24, command="/app/tools/swat_feasibility/run.sh", local_gb=40)
+}, cores=4, ram_gb=24, hours=24, command="/app/tools/swat_feasibility/run.sh", local_gb=40)
