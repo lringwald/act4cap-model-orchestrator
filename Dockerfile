@@ -63,7 +63,7 @@ RUN if [ ! -f "/app/vendor/act4cap-swatplus/0_run_pipeline.py" ]; then \
  && wine64 --version
 
 # Ensure executable permissions for unprivileged cluster runner
-RUN chmod +x /app/entrypoint.sh /app/tools/build_id.sh /app/tools/gen_config.R \
+RUN chmod +x /app/entrypoint.sh /app/tools/build_id.sh /app/tools/gen_config.R /app/tools/swat_feasibility/run.sh \
  && chmod -R a+rwX /app
 
 # Compute build fingerprint

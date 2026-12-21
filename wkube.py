@@ -1,6 +1,7 @@
 """WKUBE routines for the ACT4CAP orchestrator on the IIASA Accelerator, project `act4cap27`.
 
     accli dispatch act4cap27 trial -f wkube.py
+    accli dispatch act4cap27 swat_feasibility -f wkube.py
 
 Always ask the user before dispatching.
 
@@ -21,17 +22,17 @@ REPO_REF = "fix/pipeline-blockers"   # PR #2; the builder caches by repo + ref, 
 GB = 1024 ** 3
 
 
-def routine(name, conf, cores=4, ram_gb=24, hours=12):
+def routine(name, conf, cores=4, ram_gb=24, hours=12, command="/app/entrypoint.sh", local_gb=20):
     return WKubeTask(
         name=f"act4cap: {name}",
         repo_url=REPO_URL,
         repo_branch=REPO_REF,
         docker_filename="Dockerfile",
         force_build=True,
-        command="/app/entrypoint.sh",
+        command=command,
         required_cores=cores,
         required_ram=ram_gb * GB,
-        required_storage_local=20 * GB,
+        required_storage_local=local_gb * GB,
         required_storage_workflow=50 * GB,
         timeout=hours * 60 * 60,
         conf=conf,
@@ -61,3 +62,13 @@ trial = routine("trial GLOBIOM base, pinned engine (PR #2)", {
     "INPUT_DIR": "00_inputs/macro_models",
     "CASCADE_ENGINE_SOURCE": "vendored",
 })
+
+
+# HRU re-weighting feasibility test, 2026-12-21 (decision 2 of the SWAT+ redesign; tools/swat_feasibility/run.sh).
+# Reference and re-weighted copies of the template setup, simulated 1985 under wine64 at the same time.
+# Sizing: one desktop core ran about 60 s per simulated day with 5 GB per run (2026-12-19), so about 6 h per run;
+# the setup is 11.4 GB, copied to local disk once and shared by both runs.
+swat_feasibility = routine("SWAT+ HRU re-weighting feasibility test", {
+    "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
+    "SIM_END_YEAR": "1985",
+}, cores=4, ram_gb=16, hours=24, command="/app/tools/swat_feasibility/run.sh", local_gb=40)
