@@ -1,0 +1,48 @@
+# Tests for the helpers of R/biodiversity_interface.R. SYNTHETIC inputs with hand-computed answers.
+# Run from the repository root:  Rscript tests/test_biodiversity_interface.R
+suppressPackageStartupMessages({ library(data.table); library(cli) })
+source('R/version_labels.R'); source('R/spatial_raster_export.R'); source('R/biodiversity_interface.R')
+
+n_ok <- 0L
+check <- function(cond, msg) { if (!isTRUE(cond)) stop("FAILED: ", msg, call. = FALSE); n_ok <<- n_ok + 1L; cat("  ok -", msg, "\n") }
+err <- function(expr) tryCatch({ expr; NA_character_ }, error = function(e) conditionMessage(e))
+
+# 1. Output years keep the start state. The 2026-12 runs have transitions in 2030-2050 (their 2020 rows are all 0)
+#    and land use in 2020-2050; the package puts the start state at 2020. Before 2026-12-22 the outputs kept only
+#    the transition years, so 2020 was lost and the 2030 changes were set to 0.
+check(identical(bio_output_years(c(2030L, 2040L, 2050L), c(2020L, 2030L, 2040L, 2050L)), c(2020L, 2030L, 2040L, 2050L)),
+      "start year 2020 kept with the transition years")
+check(grepl("no period before", err(bio_output_years(c(2020L, 2030L), c(2020L, 2030L)))),
+      "stops when the run has no period before the first transitions (start state would be a year the run does not have)")
+check(grepl("period before 2030 in the run is 2025", err(bio_output_years(c(2030L, 2040L), c(2025L, 2030L, 2040L)))),
+      "stops when the period before the first transitions is not 10 years earlier")
+
+# 2. Uncovered shares over all regions per period
+cv <- data.table(REGION = c("A", "B", "A", "B"), times = c(2020, 2020, 2030, 2030), area_km2 = c(100, 300, 100, 300),
+                 bii_area_km2 = c(90, 300, 100, 300), outside_ecoregions_km2 = c(0, 6, 0, 2), eco_no_cf_km2 = c(2, 0, 0, 0))
+u <- bio_uncovered_shares(cv)
+check(isTRUE(all.equal(u[times == 2020, bii_uncovered_share], 10 / 400)), "BII uncovered share 2020 = 10/400")
+check(isTRUE(all.equal(u[times == 2020, csar_uncovered_share], 8 / 400)), "cSAR uncovered share 2020 = 8/400")
+check(isTRUE(all.equal(u[times == 2030, csar_uncovered_share], 2 / 400)), "cSAR uncovered share 2030 = 2/400")
+
+# 3. Package fingerprint changes when code, data or the vendor record change
+tmp <- file.path(tempdir(), "ACT4CAPbiodiversity"); unlink(tmp, recursive = TRUE)
+dir.create(file.path(tmp, "R"), recursive = TRUE); dir.create(file.path(tmp, "data"))
+writeLines("Package: x", file.path(tmp, "DESCRIPTION")); writeLines("", file.path(tmp, "NAMESPACE"))
+writeLines("upstream_commit: abc", file.path(tmp, ".vendor_commit"))
+writeLines("f <- function() 1", file.path(tmp, "R", "a.R")); x <- 1; save(x, file = file.path(tmp, "data", "x.rda"))
+fp0 <- bio_pkg_fingerprint(tmp)$fingerprint
+check(identical(bio_pkg_fingerprint(tmp)$fingerprint, fp0), "fingerprint is stable")
+writeLines("f <- function() 2", file.path(tmp, "R", "a.R"))
+fp1 <- bio_pkg_fingerprint(tmp)$fingerprint
+check(!identical(fp1, fp0), "fingerprint changes with the code")
+x <- 2; save(x, file = file.path(tmp, "data", "x.rda"))
+check(!identical(bio_pkg_fingerprint(tmp)$fingerprint, fp1), "fingerprint changes with a dataset")
+unlink(file.path(tmp, ".vendor_commit"))
+check(grepl("missing in the vendored package", err(bio_pkg_fingerprint(tmp))), "missing .vendor_commit stops")
+
+# 4. The vendored package itself has a vendor record
+check(file.exists("vendor/ACT4CAPbiodiversity/.vendor_commit"), "vendor/ACT4CAPbiodiversity/.vendor_commit exists")
+check(any(grepl("^upstream_commit: [0-9a-f]{40}", readLines("vendor/ACT4CAPbiodiversity/.vendor_commit"))),
+      ".vendor_commit names a full upstream commit")
+cat(sprintf("All %d checks passed (synthetic fixtures).\n", n_ok))

@@ -30,25 +30,62 @@ if (!exists('construct_act4cap_output_filenames')) {
   if (file.exists('R/version_labels.R')) source('R/version_labels.R')
 }
 
+# Fingerprint of the vendored package: sha256 of every file that can change results (code, data, crosswalk) and the
+# vendor record. Stored with the outputs; outputs made with another fingerprint are not reused.
+bio_pkg_fingerprint <- function(bio_dir) {
+  files <- c(file.path(bio_dir, c('DESCRIPTION', 'NAMESPACE', '.vendor_commit')),
+             sort(list.files(file.path(bio_dir, 'R'), '\\.R$', full.names = TRUE)),
+             sort(list.files(file.path(bio_dir, 'data'), '\\.rda$', full.names = TRUE)))
+  missing <- files[!file.exists(files)]
+  if (length(missing)) stop('bio_pkg_fingerprint: missing in the vendored package: ', paste(missing, collapse = ', '), call. = FALSE)
+  sha <- vapply(files, cli::hash_file_sha256, character(1))
+  root <- normalizePath(bio_dir, winslash = '/')
+  rel <- substring(normalizePath(files, winslash = '/'), nchar(root) + 2L)
+  list(files = stats::setNames(unname(sha), rel),
+       fingerprint = cli::hash_sha256(paste(rel, sha, collapse = '\n')),
+       vendor_commit = readLines(file.path(bio_dir, '.vendor_commit'), warn = FALSE))
+}
+
+# Loads the vendored package and says how. Where devtools is installed the vendored source is loaded with
+# load_all(); in the container (no devtools) the package installed at image build from the same vendored directory
+# (Dockerfile: R CMD INSTALL /app/vendor/ACT4CAPbiodiversity) is attached. The route taken is returned and recorded.
 ensure_act4cap_biodiversity_pkg <- function(bio_dir = 'vendor/ACT4CAPbiodiversity') {
-  if (!is.null(bio_dir) && nzchar(bio_dir) && dir.exists(bio_dir) && file.exists(file.path(bio_dir, 'DESCRIPTION'))) {
-    if (requireNamespace('devtools', quietly = TRUE)) {
-      devtools::load_all(bio_dir, quiet = TRUE)
-      return(TRUE)
-    }
-    # In containers where devtools is absent, fall back to the installed package ONLY for the vendored path
-    if (basename(bio_dir) == 'ACT4CAPbiodiversity' && requireNamespace('ACT4CAPbiodiversity', quietly = TRUE)) {
-      suppressPackageStartupMessages(library('ACT4CAPbiodiversity', character.only = TRUE))
-      return(TRUE)
-    }
-    stop(sprintf("Cannot load ACT4CAPbiodiversity from '%s': neither devtools nor installed package available.", bio_dir), call. = FALSE)
+  if (is.null(bio_dir) || !nzchar(bio_dir) || !dir.exists(bio_dir) || !file.exists(file.path(bio_dir, 'DESCRIPTION')))
+    stop(sprintf("ACT4CAPbiodiversity package directory not found or missing DESCRIPTION: '%s'.", as.character(bio_dir)), call. = FALSE)
+  if (requireNamespace('devtools', quietly = TRUE)) {
+    devtools::load_all(bio_dir, quiet = TRUE)
+    return(list(loaded_via = 'devtools::load_all', path = normalizePath(bio_dir, winslash = '/')))
   }
-  if (requireNamespace('ACT4CAPbiodiversity', quietly = TRUE) &&
-      (is.null(bio_dir) || !nzchar(bio_dir) || bio_dir %in% c('vendor/ACT4CAPbiodiversity', '/app/vendor/ACT4CAPbiodiversity'))) {
+  if (basename(bio_dir) == 'ACT4CAPbiodiversity' && requireNamespace('ACT4CAPbiodiversity', quietly = TRUE)) {
     suppressPackageStartupMessages(library('ACT4CAPbiodiversity', character.only = TRUE))
-    return(TRUE)
+    return(list(loaded_via = 'installed package (built from the vendored directory)',
+                path = normalizePath(find.package('ACT4CAPbiodiversity'), winslash = '/')))
   }
-  stop(sprintf("ACT4CAPbiodiversity package directory not found or missing DESCRIPTION: '%s'.", as.character(bio_dir)), call. = FALSE)
+  stop(sprintf("Cannot load ACT4CAPbiodiversity from '%s': neither devtools nor installed package available.", bio_dir), call. = FALSE)
+}
+
+# Years the biodiversity outputs cover. ACT4CAPbiodiversity puts the start state (the from-side of the first
+# transitions) at <first transition year> - 10. That is the real start map of the run (2020 for the 2026-12 runs),
+# not a synthetic year: it must be one of the run's periods, and it is kept (it was dropped before 2026-12-22, so the
+# outputs had no start year and the first period's changes were set to 0).
+bio_output_years <- function(transition_years, run_periods) {
+  first <- min(transition_years)
+  before <- run_periods[run_periods < first]
+  if (!length(before))
+    stop(sprintf('bio_output_years: no period before the first transition year %d in the run (%s).',
+                 first, paste(sort(unique(run_periods)), collapse = ', ')), call. = FALSE)
+  if (max(before) != first - 10L)
+    stop(sprintf('bio_output_years: ACT4CAPbiodiversity places the start state at %d, but the period before %d in the run is %d.',
+                 first - 10L, first, max(before)), call. = FALSE)
+  sort(unique(c(first - 10L, transition_years)))
+}
+
+# Share of the area that got no BII or no cSAR value, over all regions, per period (from get_biodiversity()$coverage)
+bio_uncovered_shares <- function(coverage) {
+  cv <- as.data.table(coverage)
+  cv[, .(area_km2 = sum(area_km2),
+         bii_uncovered_share  = sum(area_km2 - bii_area_km2) / sum(area_km2),
+         csar_uncovered_share = sum(outside_ecoregions_km2 + eco_no_cf_km2) / sum(area_km2)), by = times]
 }
 
 # Collapse the per-(cell, country) biodiversity table to one row per (cell, year) for rasters.
@@ -102,7 +139,11 @@ run_act4cap_biodiversity_postprocess <- function(model,
                                                  version_tag = NULL,
                                                  macro_output = NULL,
                                                  gamble_dir = NULL,
+                                                 max_uncovered_share = 0.02,
                                                  ...) {
+  if (!is.numeric(max_uncovered_share) || length(max_uncovered_share) != 1L || is.na(max_uncovered_share) ||
+      max_uncovered_share < 0 || max_uncovered_share > 1)
+    stop(sprintf('max_uncovered_share must be one number in [0, 1], got %s.', format(max_uncovered_share)), call. = FALSE)
   is_trial <- isTRUE(trial) || identical(trial, "1") || identical(trial, 1L)
   res_label <- normalize_grid_resolution(resolution)
   res_col   <- paste0('EEA_', res_label, 'ID')
@@ -131,15 +172,26 @@ run_act4cap_biodiversity_postprocess <- function(model,
   composite_rds       <- fn$biodiversity$composite_rds
   target_cell_parquet <- fn$biodiversity$cell_parquet
   raster_prefix       <- fn$biodiversity$raster_prefix
+  coverage_csv        <- file.path(bio_out_dir, sprintf('biodiversity_link_coverage_%s.csv', fn$tag))
+  manifest_json       <- file.path(bio_out_dir, sprintf('biodiversity_link_manifest_%s.json', fn$tag))
+
+  # Fingerprint of the vendored package (code, data, crosswalk), recorded with the outputs and checked before reuse
+  pkg_fp <- bio_pkg_fingerprint(bio_dir)
 
   # Check if outputs already exist (unless force = TRUE or downscaling was freshly recomputed)
   upstream_fresh <- identical(downscale_outputs$cached, FALSE)
   # A stage is complete only when its composite RDS exists: it is written last, after the summaries, the cell parquet
   # and every raster, and lists the rasters. A run that failed part-way (job 22770: CSVs and parquet written, rasters
-  # failed) leaves no RDS and is recomputed instead of being reused as complete.
+  # failed) leaves no RDS and is recomputed instead of being reused as complete. Outputs made with another version of
+  # the package (other fingerprint, or none recorded) are recomputed, not reused.
   stage_complete <- function() {
-    if (!all(file.exists(c(bii_csv, csar_csv, target_cell_parquet, composite_rds)))) return(FALSE)
-    rs <- tryCatch(readRDS(composite_rds)$rasters, error = function(e) NULL)
+    if (!all(file.exists(c(bii_csv, csar_csv, target_cell_parquet, coverage_csv, composite_rds)))) return(FALSE)
+    rds <- tryCatch(readRDS(composite_rds), error = function(e) NULL)
+    if (is.null(rds) || !identical(rds$metadata$bio_pkg$fingerprint, pkg_fp$fingerprint)) {
+      cli_alert_info('Existing biodiversity outputs were made with another version of ACT4CAPbiodiversity; recomputing.')
+      return(FALSE)
+    }
+    rs <- rds$rasters
     length(rs) > 0 && all(file.exists(rs))
   }
   if (!force && !upstream_fresh && stage_complete()) {
@@ -154,6 +206,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
       cell_parquet   = target_cell_parquet,
       cell_csv       = target_cell_parquet,
       composite_rds  = composite_rds,
+      coverage_csv   = coverage_csv,
       rasters        = readRDS(composite_rds)$rasters,
       bio_dir        = bio_out_dir,
       tag            = fn$tag,
@@ -163,11 +216,10 @@ run_act4cap_biodiversity_postprocess <- function(model,
 
   if (!dir.exists(bio_out_dir)) dir.create(bio_out_dir, recursive = TRUE)
 
-  # 1. Load ACT4CAPbiodiversity package
-  has_pkg <- ensure_act4cap_biodiversity_pkg(bio_dir)
-  if (!has_pkg) {
-    cli_alert_warning('ACT4CAPbiodiversity package could not be loaded; verifying vendor directory.')
-  }
+  # 1. Load ACT4CAPbiodiversity package (stops if it cannot be loaded)
+  pkg_load <- ensure_act4cap_biodiversity_pkg(bio_dir)
+  has_pkg <- TRUE
+  cli_alert_info('ACT4CAPbiodiversity: {pkg_load$loaded_via} ({pkg_load$path}); fingerprint {substr(pkg_fp$fingerprint, 1, 12)}; {pkg_fp$vendor_commit[grepl("^upstream_commit", pkg_fp$vendor_commit)]}')
 
   # 2. Locate authentic Land Use Change Transitions (luc)
   luc_file <- if (!is.null(downscale_outputs$luc_parquet) && file.exists(downscale_outputs$luc_parquet)) {
@@ -260,6 +312,12 @@ run_act4cap_biodiversity_postprocess <- function(model,
     ), call. = FALSE)
   }
   luc_dt[, `:=`(ns = ns_int, year = yr_int, value = val_num)]
+  # Periods of the run: every year of the transition table (also years with only zero rows) and of the land-use file
+  run_periods <- unique(luc_dt$year)
+  if (!is.null(downscale_outputs$lu_file) && file.exists(downscale_outputs$lu_file) &&
+      grepl('\\.parquet$', downscale_outputs$lu_file, ignore.case = TRUE)) {
+    run_periods <- unique(c(run_periods, as.integer(arrow::read_parquet(downscale_outputs$lu_file, col_select = 'year')$year)))
+  }
   luc_dt <- luc_dt[value > 0]
   if (nrow(luc_dt) == 0) {
     stop(sprintf('No positive land-use transition records in %s for %s (%s).', basename(luc_file), toupper(model), scenario), call. = FALSE)
@@ -299,6 +357,25 @@ run_act4cap_biodiversity_postprocess <- function(model,
   if (is.null(abn_lu_dt) || nrow(abn_lu_dt) == 0) {
     stop(sprintf('ACT4CAPbiodiversity::get_abdlnd returned empty output for %s (%s).', toupper(model), scenario))
   }
+  # Contract: per region and year, get_abdlnd() keeps the land area of the transitions (its start state is the
+  # from-side of the first transitions), and the start state equals the run's land-use map of that year.
+  abn_tot <- as.data.table(abn_lu_dt)[, .(abn_km2 = sum(value)), by = .(Ns_reg = REGION, year = as.integer(times))]
+  luc_tot <- luc_dt[, .(luc_km2 = sum(value)), by = .(Ns_reg, year)]
+  start_year <- min(luc_dt$year) - 10L
+  luc_tot <- rbind(luc_tot, luc_dt[year == min(year), .(Ns_reg, year = start_year, luc_km2 = value)][, .(luc_km2 = sum(luc_km2)), by = .(Ns_reg, year)])
+  if (!is.null(downscale_outputs$lu_file) && grepl('\\.parquet$', downscale_outputs$lu_file, ignore.case = TRUE)) {
+    lu_start <- as.data.table(arrow::read_parquet(downscale_outputs$lu_file, col_select = c('Ns_reg', 'year', 'ns', 'value')))[
+      year == start_year & ns %in% unique(luc_dt$ns), .(lu_km2 = sum(value)), by = Ns_reg]
+    luc_tot <- merge(luc_tot, lu_start[, .(Ns_reg, year = start_year, lu_km2)], by = c('Ns_reg', 'year'), all.x = TRUE)
+  }
+  area_chk <- merge(luc_tot, abn_tot, by = c('Ns_reg', 'year'), all = TRUE)
+  area_chk[, rel_gap := abs(abn_km2 - luc_km2) / pmax(luc_km2, 1e-9)]
+  if ('lu_km2' %in% names(area_chk)) area_chk[year == start_year, rel_gap := pmax(rel_gap, abs(lu_km2 - luc_km2) / pmax(luc_km2, 1e-9))]
+  bad_area <- area_chk[is.na(rel_gap) | rel_gap > 1e-6]
+  if (nrow(bad_area))
+    stop(sprintf('Land area not conserved through the abandonment step for %s (%s): %s', toupper(model), scenario,
+                 paste(utils::head(sprintf('%s %d (transitions %.6g, abandonment step %.6g km2)', bad_area$Ns_reg, bad_area$year,
+                                           bad_area$luc_km2, bad_area$abn_km2), 10), collapse = '; ')), call. = FALSE)
 
   # 4. Compute BII & cSAR with Age Recovery Curves via get_biodiversity()
   cli_alert_info('Computing dynamic BII and cSAR indicators with ecological recovery curves...')
@@ -324,8 +401,30 @@ run_act4cap_biodiversity_postprocess <- function(model,
   }
 
   # 5. Extract and Standardize Summaries and Cell Tables
-  # Filter out the synthetic pre-initial year (first_year - 10) added internally by ACT4CAPbiodiversity::get_abn_lu()
-  input_years <- sort(unique(luc_dt$year))
+  # Output years: the start state (first transition year - 10, a period of the run) and every transition year
+  input_years <- bio_output_years(sort(unique(luc_dt$year)), run_periods)
+  missing_years <- setdiff(input_years, unique(bio_calc_res$bii_simu$times))
+  if (length(missing_years))
+    stop(sprintf('ACT4CAPbiodiversity returned no BII for year(s) %s of %s (%s).', paste(missing_years, collapse = ', '),
+                 toupper(model), scenario), call. = FALSE)
+
+  # Coverage: area per region and period that got no BII (no forest share) or no cSAR factor (outside the ecoregion
+  # map, ecoregions without factors). Written with the outputs; above max_uncovered_share (over all regions, any
+  # period) the run stops.
+  coverage_dt <- as.data.table(bio_calc_res$coverage)
+  if (!nrow(coverage_dt)) stop('ACT4CAPbiodiversity returned no coverage table.', call. = FALSE)
+  setnames(coverage_dt, c('REGION', 'times'), c('Ns_reg', 'year'))
+  coverage_dt <- coverage_dt[year %in% input_years]
+  unc <- bio_uncovered_shares(setnames(copy(coverage_dt), c('Ns_reg', 'year'), c('REGION', 'times')))
+  coverage_dt[, `:=`(model = toupper(model), scenario = scenario)]
+  setcolorder(coverage_dt, c('model', 'scenario', 'Ns_reg', 'year'))
+  safe_fwrite(coverage_dt, coverage_csv)
+  cli_alert_info(sprintf('Area without BII: %.3f%%, without cSAR: %.3f%% (largest share over the periods; per region in %s)',
+                         100 * max(unc$bii_uncovered_share), 100 * max(unc$csar_uncovered_share), basename(coverage_csv)))
+  if (max(unc$bii_uncovered_share, unc$csar_uncovered_share) > max_uncovered_share)
+    stop(sprintf('Biodiversity coverage: %.3f%% of the area has no BII and %.3f%% no cSAR value, above max_uncovered_share = %.3f%% (BIO_MAX_UNCOVERED_SHARE). See %s.',
+                 100 * max(unc$bii_uncovered_share), 100 * max(unc$csar_uncovered_share), 100 * max_uncovered_share,
+                 coverage_csv), call. = FALSE)
   bii_simu_dt  <- as.data.table(bio_calc_res$bii_simu)
   csar_simu_dt <- as.data.table(bio_calc_res$csar_simu)
   bii_reg_dt   <- as.data.table(bio_calc_res$bii)
@@ -465,7 +564,22 @@ run_act4cap_biodiversity_postprocess <- function(model,
     mapping_file = master_map_file
   )
 
-  # 9. Save Composite Metadata RDS
+  # 9. Manifest (JSON, readable without R) and composite RDS, written last
+  manifest <- list(
+    model = toupper(model), scenario = scenario, tag = fn$tag, trial = is_trial, created = format(Sys.time(), '%Y-%m-%d %H:%M:%S %Z'),
+    orchestrator_commit = tryCatch(system('git rev-parse HEAD', intern = TRUE, ignore.stderr = TRUE), error = function(e) NA_character_),
+    bio_pkg = c(pkg_load, pkg_fp),
+    inputs = list(luc_file = normalizePath(luc_file, winslash = '/'), luc_sha256 = cli::hash_file_sha256(luc_file),
+                  lu_file = if (!is.null(downscale_outputs$lu_file)) normalizePath(downscale_outputs$lu_file, winslash = '/') else NA,
+                  master_mapping = normalizePath(master_map_file, winslash = '/'),
+                  master_mapping_sha256 = cli::hash_file_sha256(master_map_file)),
+    years = input_years,
+    max_uncovered_share = max_uncovered_share,
+    uncovered_shares = unc,
+    outputs = list(bii_csv = basename(bii_csv), csar_csv = basename(csar_csv), cell_parquet = basename(cell_parquet),
+                   coverage_csv = basename(coverage_csv), rasters = basename(unlist(tifs))))
+  jsonlite::write_json(manifest, manifest_json, auto_unbox = TRUE, pretty = TRUE, digits = NA)
+
   safe_saveRDS(list(
     bii_summary  = bii_summary,
     csar_summary = csar_summary,
@@ -482,7 +596,11 @@ run_act4cap_biodiversity_postprocess <- function(model,
       tag               = fn$tag,
       bio_dir           = bio_dir,
       has_act4cap_pkg   = has_pkg,
-      master_mapping    = master_map_file
+      bio_pkg           = c(pkg_load, pkg_fp),
+      master_mapping    = master_map_file,
+      years             = input_years,
+      coverage_csv      = coverage_csv,
+      manifest_json     = manifest_json
     )
   ), composite_rds)
 
@@ -496,6 +614,8 @@ run_act4cap_biodiversity_postprocess <- function(model,
     cell_parquet  = cell_parquet,
     cell_csv      = cell_parquet,
     composite_rds = composite_rds,
+    coverage_csv  = coverage_csv,
+    manifest_json = manifest_json,
     rasters       = tifs,
     bio_dir       = bio_out_dir,
     tag           = fn$tag,

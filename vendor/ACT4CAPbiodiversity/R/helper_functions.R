@@ -97,7 +97,7 @@ return(out)
 #' @param land_data dataframe with land data (columns REGION, ns, times, LC)
 #' 
 #' 
-#' @return warnings
+#' @return invisible NULL; stops on a breach
 #' @import tidyverse
 #' 
 #' 
@@ -107,7 +107,8 @@ return(out)
 
 test_LUdata <- function(land_data){
   
-  # Checks - to be checked - currently fails
+  # Land area per region and cell must not change over time. A breach stops the run (it only warned before
+  # 2026-12-22; no breach on the GLOBIOM 2026-12 base run).
   check_lu <- land_data %>% filter(value>0) %>%
     group_by(REGION, ns, times, LC) %>%
     summarise(value=sum(value, na.rm=TRUE), .groups = "drop") %>%
@@ -123,14 +124,14 @@ test_LUdata <- function(land_data){
   # check 1: change vs first (use abs() so area losses are detected as well as gains)
   chk1 <- all.equal(max(abs(check_lu$change_vs_first), na.rm = TRUE), 0, tolerance = 1e-6)
   if (!isTRUE(chk1)) {
-    warning("check_lu: change_vs_first differs from 0: ", paste(chk1, collapse = "; "),
+    stop("check_lu: change_vs_first differs from 0: ", paste(chk1, collapse = "; "),
             call. = FALSE)
   }
   
   # check 2: change vs previous
   chk2 <- all.equal(max(abs(check_lu$change_vs_prev), na.rm = TRUE), 0, tolerance = 1e-6)
   if (!isTRUE(chk2)) {
-    warning("check_lu: change_vs_prev differs from 0: ", paste(chk2, collapse = "; "),
+    stop("check_lu: change_vs_prev differs from 0: ", paste(chk2, collapse = "; "),
             call. = FALSE)
   }
   

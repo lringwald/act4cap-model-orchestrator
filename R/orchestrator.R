@@ -69,6 +69,9 @@ INPUT_DIR        <- get_param('INPUT_DIR', '00_inputs/macro_models')
 GAMBLE_DIR       <- get_param('CASCADING_GAMBLE_DIR', '')   # set by entrypoint.sh (vendored copy); required off the container
 SWATPLUS_DIR     <- get_param('SWATPLUS_DIR', 'vendor/act4cap-swatplus')
 BIODIVERSITY_DIR <- get_param('BIODIVERSITY_LINK_DIR', 'vendor/ACT4CAPbiodiversity')
+BIO_MAX_UNCOVERED_SHARE <- suppressWarnings(as.numeric(get_param('BIO_MAX_UNCOVERED_SHARE', '0.02')))
+if (is.na(BIO_MAX_UNCOVERED_SHARE) || BIO_MAX_UNCOVERED_SHARE < 0 || BIO_MAX_UNCOVERED_SHARE > 1)
+  stop(sprintf("BIO_MAX_UNCOVERED_SHARE must be a number in [0, 1], got '%s'.", get_param('BIO_MAX_UNCOVERED_SHARE', '')), call. = FALSE)
 CASCADE_ENGINE_SOURCE <- tolower(get_param('CASCADE_ENGINE_SOURCE', 'vendored'))
 if (!identical(CASCADE_ENGINE_SOURCE, 'vendored'))
   stop(sprintf("CASCADE_ENGINE_SOURCE='%s' is not supported: only 'vendored' (the gamble-cascade commit in vendor/gamble-cascade).",
@@ -402,7 +405,8 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
       version_tag = VERSION_TAG,
       macro_output = m_macro_name,
       gamble_dir = gamble_dir_resolved,
-      work_dir = work_dir_resolved
+      work_dir = work_dir_resolved,
+      max_uncovered_share = BIO_MAX_UNCOVERED_SHARE
     )
   }
   

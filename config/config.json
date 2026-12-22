@@ -21,5 +21,6 @@
   "CASCADING_GAMBLE_DIR": "/app/gamble-cascade",
   "CASCADE_ENGINE_SOURCE": "vendored",
   "SWATPLUS_DIR": "vendor/act4cap-swatplus",
-  "BIODIVERSITY_LINK_DIR": "vendor/ACT4CAPbiodiversity"
+  "BIODIVERSITY_LINK_DIR": "vendor/ACT4CAPbiodiversity",
+  "BIO_MAX_UNCOVERED_SHARE": "0.02"
 }

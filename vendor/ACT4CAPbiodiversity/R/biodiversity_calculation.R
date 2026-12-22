@@ -59,11 +59,16 @@ get_abdlnd <- function(data,
     group_by(REGION,times,ns) %>%
     summarise(value=sum(value, na.rm=TRUE), .groups = "drop") %>% ungroup()
   
+  # Cumulative conversion of natural land per region and cell. A 10 km cell on a border has one row per region;
+  # summing the conversion over the cell and joining it to every region's row let one region's conversion cancel
+  # abandonment in the other (fix 2026-12-22, tests/test_get_abdlnd_border_cell.R).
   natlnd_converted <- results %>% filter(lu.from %in% natcat, !(lu.to %in% natcat)) %>%
-    tidyr::complete(times  = unique(results$times),
+    tidyr::complete(REGION = unique(results$REGION),
+                    times  = unique(results$times),
                     ns     = unique(results$ns),lu.from,lu.to) %>% replace_na(list(value=0)) %>%
-    group_by(times,ns) %>% summarise(value=sum(value, na.rm = TRUE), .groups = "drop") %>% ungroup() %>%
-    group_by(ns) %>% reframe(times=times,value=cumsum(value)) %>% ungroup()
+    group_by(REGION,times,ns) %>% summarise(value=sum(value, na.rm = TRUE), .groups = "drop") %>%
+    arrange(REGION, ns, times) %>%
+    group_by(REGION,ns) %>% reframe(times=times,value=cumsum(value)) %>% ungroup()
   
   # Abandoned cropland
   abn_crplnd <- results %>% filter(str_detect(lu.from, "^CRP"),
@@ -101,12 +106,16 @@ get_abdlnd <- function(data,
     left_join(abn_crplnd %>% rename(AbnCrpLnd=value) %>% ungroup %>% dplyr::select(-c(lu.to,lu.from)), by=c("REGION", "times", "ns")) %>%
     left_join(abn_grslnd %>% rename(AbnGrsLnd=value) %>% ungroup %>% dplyr::select(-c(lu.to,lu.from)), by=c("REGION", "times", "ns")) %>%
     left_join(abn_mngfor %>% rename(AbnMngFor=value) %>% ungroup %>% dplyr::select(-c(lu.to,lu.from)), by=c("REGION", "times", "ns")) %>%
-    left_join(natlnd_converted %>% rename(converted=value) %>% ungroup, by=c("times", "ns")) %>%
+    left_join(natlnd_converted %>% rename(converted=value) %>% ungroup, by=c("REGION", "times", "ns")) %>%
     replace_na(list(AbnCrpLnd=0,AbnGrsLnd=0,AbnMngFor=0,converted=0)) 
   # select(REGION, times, ns, converted, contains("Abn"), OthNatLnd) %>%
   # mutate(balance=OthNatLnd-(AbnCrpLnd+AbnGrsLnd+AbnPltFor+AbnMngFor))
   
-  # Rebalance cells with more abandoned land than natlnd
+  # Abandoned land that natural land conversion has taken back: the cumulative conversion of natural land
+  # ("converted") is removed from the cumulative abandonment, pro rata over its types; when it exceeds the
+  # abandonment, no abandoned land is left (rebalance()). The columns are ONV, AbnCrpLnd, AbnGrsLnd, AbnMngFor,
+  # converted; rebalance() reads them by position.
+  stopifnot(identical(names(natlnd_aux)[4:8], c("ONV", "AbnCrpLnd", "AbnGrsLnd", "AbnMngFor", "converted")))
   ini_col <- 4
   ncols <- ncol(natlnd_aux)
   
@@ -340,10 +349,28 @@ get_biodiversity <- function(data,
      rename("ns" = all_of(resolution))
    
    
+    # simu_share_in_eco is intersect_area / simu_area from a polygon overlay. In 25207 of 212669 SimUs the
+    # ecoregion pieces add up to slightly more than the SimU (at most +0.015%), an overlay precision artefact;
+    # convert_spatial_data stops on shares above 1. Those SimUs are scaled to sum to exactly 1; an excess above
+    # 0.1% is not a precision artefact and stops. SimUs summing below 1 (sea, no ecoregion) are kept (fix 2026-12-18).
+    eco_dt  <- eco_map_SimU %>% rename("GLOB_SimUID" = "ns") %>% as.data.table()
+    if (anyNA(eco_dt$simu_share_in_eco)) stop("eco_map_SimU: simu_share_in_eco has NA values", call. = FALSE)
+    eco_tot <- eco_dt[, .(share_sum = sum(simu_share_in_eco)), by = "GLOB_SimUID"]
+    if (any(eco_tot$share_sum > 1 + 1e-3)) {
+      stop("eco_map_SimU: ecoregion shares sum to more than 1.001 in ", sum(eco_tot$share_sum > 1 + 1e-3),
+           " SimUs (max ", signif(max(eco_tot$share_sum), 6), ")", call. = FALSE)
+    }
+    n_scaled <- sum(eco_tot$share_sum > 1)
+    if (n_scaled > 0) {
+      eco_dt[eco_tot, on = "GLOB_SimUID",
+             simu_share_in_eco := fifelse(i.share_sum > 1, simu_share_in_eco / i.share_sum, simu_share_in_eco)]
+      message(sprintf("eco_map_SimU: scaled ecoregion shares to sum to 1 in %d SimUs (max excess %.2g)",
+                      n_scaled, max(eco_tot$share_sum) - 1))
+    }
     eco_map <- convert_spatial_data(from_col = "GLOB_SimUID",
                                     to_col = resolution,
                                     int_cols = "simu_share_in_eco",
-                                    dt = eco_map_SimU %>% rename("GLOB_SimUID" = "ns") %>% as.data.table(),
+                                    dt = eco_dt,
                                     mg = mapping,
                                     keep_cols = "ecoregion") %>% 
       rename("ns" = all_of(resolution))
@@ -362,7 +389,13 @@ get_biodiversity <- function(data,
      mutate(REGION = ifelse(is.na(REGION), "NotAccounted", REGION))
    
    years <- (data %>% arrange(times) %>% select(times) %>% unique())$times
- 
+   # The age classes (10 to 80 years) and their coefficients advance one class per period, so periods must be
+   # exactly 10 years apart (get_age() also derives one time step from the whole span).
+   if (length(years) < 2 || any(diff(years) != 10)) {
+     stop("get_biodiversity: periods must be 10 years apart for the 10-year age classes; found ",
+          paste(years, collapse = ", "), call. = FALSE)
+   }
+
   
    start_abn_land <- data %>% filter(value > 0 ) %>%
      pull(times) %>%
@@ -446,9 +479,18 @@ get_biodiversity <- function(data,
     bii_coefs <- bii_coefs %>% rbind(restored_coef,aff_restored) %>% 
       mutate(LUclass = gsub("built.up", "built-up", LUclass))
     
-    # Get forest and non-forest shares
+    # Get forest and non-forest shares. Cells outside the SimU datasets have no share or no potential NPP; they
+    # were set to 0 and left BII without notice. They still drop out (no coefficient can be assigned), but their
+    # area is now counted in the coverage table (fix 2026-12-22).
     results_bii <- data %>% left_join(f_nf_share, by="ns") %>%
-      left_join(pot_npp, by="ns") %>% replace(is.na(.),0)
+      left_join(pot_npp, by="ns")
+    cov_bii <- results_bii %>%
+      group_by(REGION, times) %>%
+      summarise(area_km2              = sum(value),
+                no_forest_share_km2   = sum(value[is.na(forest_share) | is.na(nonforest_share)]),
+                no_pot_npp_km2        = sum(value[is.na(pot_npp)]),
+                .groups = "drop")
+    results_bii <- results_bii %>% replace(is.na(.),0)
     
     global_npp <- results_bii %>% filter(times==first(years)) %>%
       mutate(pot_npp=pot_npp*value) %>%
@@ -460,9 +502,20 @@ get_biodiversity <- function(data,
     # Merge results
     results_bii <- results_bii %>% map_df(~process_bii(.,lc_class = lc_class,
                                                        bii_coefs= bii_coefs)) %>% rbind %>% 
-      mutate(value=value*f_nf_share) %>% 
+      mutate(value=value*f_nf_share) %>%
       mutate(pot_npp=10^6*pot_npp*value/global_npp) %>%
       mutate(score=value*BII,score_prod=pot_npp*BII)
+
+    # A land class without a BII coefficient would count in the area but not in the score (BII biased down)
+    no_coef <- results_bii %>% filter(is.na(BII)) %>% group_by(LUclass) %>% summarise(area = sum(value), .groups = "drop")
+    if (nrow(no_coef) > 0) {
+      stop("get_biodiversity: no BII coefficient for ", paste(sprintf("%s (%.4g km2)", no_coef$LUclass, no_coef$area), collapse = ", "),
+           call. = FALSE)
+    }
+    cov_bii <- cov_bii %>% left_join(results_bii %>% group_by(REGION, times) %>%
+                                       summarise(bii_area_km2 = sum(value), .groups = "drop"),
+                                     by = c("REGION", "times")) %>%
+      mutate(bii_area_km2 = coalesce(bii_area_km2, 0))
     
     # Calculate BII at the Simu and aggregate level
     bii_simu <- results_bii %>% 
@@ -566,9 +619,30 @@ get_biodiversity <- function(data,
     results_csar <- results_csar %>% map_df(~process_csar(.,lc_class = lc_class,
                                                           eco_map = eco_map,
                                                           csar_coefs = csar_coefs)) %>% rbind 
-    # %>% 
-    #   filter(! ecoregion %in% my_excluded_ers) 
-    
+    # %>%
+    #   filter(! ecoregion %in% my_excluded_ers)
+
+    # Area that gets no cSAR factor, counted instead of dropped without notice (fix 2026-12-22):
+    # - outside the ecoregion map (cells or the parts of coastal cells the map does not cover);
+    # - in ecoregions that have no factors at all (e.g. "Rock and Ice", "Lake");
+    # A land class without a factor in an ecoregion that has factors is a crosswalk error and stops the run.
+    eco_with_cf <- unique(csar_coefs$ecoregion)
+    no_cf_class <- results_csar %>% filter(!is.na(ecoregion), ecoregion %in% eco_with_cf, is.na(CF))
+    if (nrow(no_cf_class) > 0) {
+      bad <- no_cf_class %>% group_by(LUclass) %>% summarise(area = sum(value, na.rm = TRUE), .groups = "drop")
+      stop("get_biodiversity: no cSAR factor for ", paste(sprintf("%s (%.4g km2)", bad$LUclass, bad$area), collapse = ", "),
+           call. = FALSE)
+    }
+    cov_csar <- data %>% group_by(REGION, times) %>% summarise(area_in_km2 = sum(value), .groups = "drop") %>%
+      left_join(results_csar %>% filter(!is.na(ecoregion)) %>% group_by(REGION, times) %>%
+                  summarise(csar_area_km2   = sum(value[!is.na(CF)]),
+                            eco_no_cf_km2   = sum(value[is.na(CF)]),
+                            .groups = "drop"),
+                by = c("REGION", "times")) %>%
+      mutate(across(c(csar_area_km2, eco_no_cf_km2), ~ coalesce(.x, 0)),
+             outside_ecoregions_km2 = area_in_km2 - csar_area_km2 - eco_no_cf_km2) %>%
+      select(-area_in_km2)
+
     # Calculate extinctions at ecoregion level (never assign score=1.0 to cells with 0 matched ecoregion area)
     csar_simu <- results_csar %>%
       group_by(REGION,times,ns) %>%
@@ -601,12 +675,23 @@ get_biodiversity <- function(data,
   }
   
   
+  # Coverage per region and period (km2): area in, area that reached BII and cSAR, and the area each gap removed
+  coverage <- NULL
+  if (get_bii && get_csar) {
+    coverage <- cov_bii %>% left_join(cov_csar, by = c("REGION", "times"))
+  } else if (get_bii) {
+    coverage <- cov_bii
+  } else if (get_csar) {
+    coverage <- cov_csar
+  }
+
   return(list("results_bii" = results_bii,
               "bii_simu" = bii_simu,
               "bii" = bii,
               "results_csar" = results_csar,
               "csar_simu" = csar_simu,
-              "csar" = csar))
+              "csar" = csar,
+              "coverage" = coverage))
   
 }
 

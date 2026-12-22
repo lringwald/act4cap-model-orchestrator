@@ -203,6 +203,12 @@
         "title": "ACT4CAP Biodiversity Package Path",
         "description": "ACT4CAP Biodiversity Package Path -- Path to the vendored ACT4CAPbiodiversity R package and datasets (used for BII, cSAR, abandonment/restoration age cohorts, and transition impact layers).",
         "default": "vendor/ACT4CAPbiodiversity"
+      },
+      "BIO_MAX_UNCOVERED_SHARE": {
+        "type": "string",
+        "title": "Biodiversity: largest uncovered area share",
+        "description": "Biodiversity: largest uncovered area share -- Largest share of the land area (over all regions, any period) that may get no BII value (cells outside the SimU forest-share data) or no cSAR value (outside the ecoregion map, or in ecoregions without factors). The uncovered area is written per region to the biodiversity coverage CSV; above this share the run stops. Default 0.02 (2%), set 2026-12-22 pending a project decision: GLOBIOM 2026-12 has 0.52% without BII and 1.36% without cSAR.",
+        "default": "0.02"
       }
     }
   }
