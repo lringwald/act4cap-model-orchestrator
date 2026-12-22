@@ -36,13 +36,14 @@ flowchart TD
 
     subgraph S3B ["Stage 3B: ACT4CAPbiodiversity Ecological Assessment"]
         DPARQ --> BL1["run_act4cap_biodiversity_postprocess()\nR/biodiversity_interface.R"]
-        BII_DAT["vendor/ACT4CAPbiodiversity/data/bii_coefs.rda\nvendor/ACT4CAPbiodiversity/data/forest_share_simu.rda"] --> BL1
-        CSAR_DAT["vendor/ACT4CAPbiodiversity/data/csar_cf_ecoregion.rda\nvendor/ACT4CAPbiodiversity/data/ecoregions_share_simu.rda"] --> BL1
+        BII_DAT["vendor/ACT4CAPbiodiversity/data/bii_coefs.rda\nvendor/ACT4CAPbiodiversity/data/f_nf_share_SimU.rda\nvendor/ACT4CAPbiodiversity/data/pot_npp_SimU.rda\nvendor/ACT4CAPbiodiversity/data/agmip_lc_class.rda"] --> BL1
+        CSAR_DAT["vendor/ACT4CAPbiodiversity/data/csar_coefs.rda\nvendor/ACT4CAPbiodiversity/data/eco_map_SimU.rda"] --> BL1
         GRID_MAP["data/aux_files/one_kmID_master_mapping_*.parquet\n(Master Grid ns <-> SimUID crosswalk)"] --> BL1
         BL1 --> BLBII["biodiversity/biodiversity_link_bii_summary_<tag>.csv"]
         BL1 --> BLCSAR["biodiversity/biodiversity_link_csar_summary_<tag>.csv"]
         BL1 --> BLPARQ["biodiversity/biodiversity_link_cells_<tag>.parquet"]
         BL1 --> BLTIF["biodiversity/rasters/biodiversity_<tag>_*.tif"]
+        BL1 --> BLCOV["biodiversity/biodiversity_link_coverage_<tag>.csv\nbiodiversity/biodiversity_link_manifest_<tag>.json"]
     end
 
     subgraph S4 ["Stage 4: Unified Multi-Pillar Synthesis & Packaging"]
@@ -130,24 +131,31 @@ flowchart TD
 
 ### Stage 3B: `ACT4CAPbiodiversity` Ecological Assessment
 * **Purpose**: Evaluates spatial Biodiversity Intactness Index (BII) and committed species extinctions (cSAR16) from gross downscaled land-use transitions.
-* **Governing Package**: `vendor/ACT4CAPbiodiversity` (loaded directly; replaces legacy `Biodiversity_Link`).
-* **Executable Script**: [`R/biodiversity_interface.R`](file:///g:/My%20Drive/R/act4cap-orchestrator/R/biodiversity_interface.R) (`run_act4cap_biodiversity_postprocess()`).
-* **Authentic Sourced Datasets** (located in `vendor/ACT4CAPbiodiversity/data/` & `gamble-cascade/data/aux_files/`):
-  1. `bii_coefs.rda`: IIASA Biodiversity Intactness Index coefficients.
-  2. `forest_share_simu.rda`: Spatially explicit forest (`s_f`) and non-forest (`s_nf`) biome shares per `SimUID`.
-  3. `csar_cf_ecoregion.rda`: IUCN Country-Species-Area Relationship (cSAR16) Characterization Factors across terrestrial ecoregions.
-  4. `ecoregions_share_simu.rda`: Spatial intersection linking `SimUID` units to terrestrial ecoregions.
-  5. `one_kmID_master_mapping_*.parquet`: Master grid bridge mapping EEA pixel IDs (`ns`) to `SimUID` identifiers (`find_master_grid_parquet()`).
+* **Governing Package**: `vendor/ACT4CAPbiodiversity`, upstream https://github.com/sibyllerp/ACT4CAPbiodiversity at 3e0f793 plus the local patches listed in `vendor/ACT4CAPbiodiversity/.vendor_commit` (established 2026-12-22). Loaded with `devtools::load_all()` where devtools exists, otherwise the copy installed from the same directory at image build; the route, the package fingerprint (sha256 of code, data and vendor record) and the file checksums are written to the run's `biodiversity_link_manifest_<tag>.json`.
+* **Executable Script**: [`R/biodiversity_interface.R`](../R/biodiversity_interface.R) (`run_act4cap_biodiversity_postprocess()`).
+* **Datasets** (planned, from the code; source cards with what is known and unknown in `vendor/ACT4CAPbiodiversity/SOURCES.md`; effective use to be traced on the next production run):
+  1. `agmip_lc_class.rda`: crosswalk AgMIP land class -> BII class and cSAR class (one row added locally: `CRP|PRM|OTH`).
+  2. `bii_coefs.rda`: BII coefficient per class and ecosystem (forest / non-forest). Source unknown.
+  3. `f_nf_share_SimU.rda`: forest / non-forest share per GLOBIOM SimU. Source unknown.
+  4. `pot_npp_SimU.rda`: potential NPP per SimU (weights of the production-weighted BII). Source unknown.
+  5. `csar_coefs.rda`: countryside species-area (cSAR) factors per ecoregion and class. Source unknown.
+  6. `eco_map_SimU.rda`: share of each SimU in each ecoregion. Source unknown.
+  7. `one_kmID_master_mapping_*.parquet`: the downscaling run's own master mapping (from its `sources_metadata.csv`, `resolve_run_grid_mapping()`), used for the SimU -> 10 km area weights; its sha256 goes to the manifest.
 * **Strict Stage Contract**:
   - Requires a scenario-matched gross transition file (`luc_file`) with columns `(ns, Ns_reg, year, from_class, to_class, value)`. Does **not** synthesize `'OLD'` transitions from `lu_file` or default `Ns_reg` to `'EU'`.
   - Aggregates authentic transition metrics `total_abandoned_km2` and `restored_km2` alongside `bii_overall_index` into the regional BII summary.
   - Fails loudly if master grid lookup, required indicators, or GeoTIFF export fails (no swallowed `tryCatch` or silent duplicate-cell averaging).
+  - Output years are the start state (the from-side of the first transitions, which the package puts 10 years earlier and which must be a period of the run) and every transition year; periods must be 10 years apart.
+  - Land area per region and year is conserved through the abandonment step and equals the run's land-use map in the start year; otherwise the run stops.
+  - Area without a BII value (no SimU forest share) or without a cSAR value (outside the ecoregion map, or ecoregions without factors) is written per region and year to `biodiversity_link_coverage_<tag>.csv`; above `BIO_MAX_UNCOVERED_SHARE` (default 0.02, over all regions, any period) the run stops. A land class without a BII or cSAR coefficient stops the run.
+  - Earlier outputs are reused only when their recorded package fingerprint equals the current one.
 * **Output Artifacts**:
   - Regional BII Summary: `biodiversity/biodiversity_link_bii_summary_<tag>.csv`
   - Regional cSAR Summary: `biodiversity/biodiversity_link_csar_summary_<tag>.csv`
   - Cell Table: `biodiversity/biodiversity_link_cells_<tag>.parquet`
   - Spatial Rasters: `biodiversity/rasters/biodiversity_<tag>_*.tif` (EPSG:3035 GeoTIFFs)
   - Composite State: `biodiversity/biodiversity_link_composite_<tag>.rds`
+  - Coverage: `biodiversity/biodiversity_link_coverage_<tag>.csv`; Manifest: `biodiversity/biodiversity_link_manifest_<tag>.json`
   - Note: the `biodiversity_link_*` filename prefix is a retained output-naming contract; the computing package is `ACT4CAPbiodiversity`.
 
 ---

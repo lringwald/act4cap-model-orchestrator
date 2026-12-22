@@ -1,0 +1,12 @@
+upstream_repo: https://github.com/sibyllerp/ACT4CAPbiodiversity
+upstream_commit: 3e0f793a9606b62144ed92e0a080539a4dc90124 (2026-11-18, "[Add] function to check land use consistency over time"; upstream main, latest commit as of 2026-12-22)
+vendored_in: 0228030 (2026-11-19)
+established: 2026-12-22, by comparing git blob hashes. At 0228030, R/biodiversity_calculation.R, R/helper_functions.R, NAMESPACE and all six data/*.rda files are byte-identical to upstream 3e0f793. DESCRIPTION differs only by an added Imports field (arrow, data.table, dplyr, purrr, stringr, tibble, tidyr).
+local_patches (orchestrator commits that change this directory; none are upstream yet):
+  347ff01 2026-11-20 Data/ renamed to data/ (case-sensitive Linux build)
+  0da1698 2026-11-20 datasets loaded explicitly with utils::data() in get_abdlnd/get_biodiversity
+  3058059 2026-12-02 str_detect() arguments reversed in get_abdlnd; FOR|PRIM not counted as managed-forest abandonment; spread()+drop_na() deleted restored cells; convert_spatial_data w_mean renormalised; missing land classes stop; cSAR score NA (not 1) for cells without a matched ecoregion; abs() in test_LUdata
+  8d366d6 2026-12-02 abandonment counted on ONV (OLD static); crosswalk agmip_lc_class: row added CRP|PRM|OTH -> LC_bii cropland_other, LC_csar permanent_crops (a classification made here, to be confirmed by the authors)
+  24eba0c 2026-12-18 convert_spatial_data: ecoregion shares of a 10 km cell summed over all its SimUs (were renormalised within cell x ecoregion, double counting mixed cells); stops if a cell's shares exceed 1
+  bf92043 2026-12-18 eco_map_SimU shares above 1 from the polygon overlay (25,207 SimUs, at most +0.015%) scaled to 1; excess above 0.1% stops
+  (2026-12-22, branch fix/biodiversity-postprocess) get_abdlnd: natural-land conversion per region and cell, not per cell (border cells); get_biodiversity: periods must be 10 years apart; no silent drop of area without forest share, NPP, ecoregion or cSAR factor (coverage table returned); stop on land classes without a BII or cSAR coefficient; .vendor_commit and SOURCES.md added

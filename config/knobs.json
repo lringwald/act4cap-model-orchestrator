@@ -384,6 +384,21 @@
         "postprocess",
         "all"
       ]
+    },
+    {
+      "name": "BIO_MAX_UNCOVERED_SHARE",
+      "env": "BIO_MAX_UNCOVERED_SHARE",
+      "type": "string",
+      "default": "0.02",
+      "blank": "0.02",
+      "scope": "operational",
+      "label": "Biodiversity: largest uncovered area share",
+      "desc": "Largest share of the land area (over all regions, any period) that may get no BII value (cells outside the SimU forest-share data) or no cSAR value (outside the ecoregion map, or in ecoregions without factors). The uncovered area is written per region to the biodiversity coverage CSV; above this share the run stops. Default 0.02 (2%), set 2026-12-22 pending a project decision: GLOBIOM 2026-12 has 0.52% without BII and 1.36% without cSAR.",
+      "tasks": [
+        "biodiversity",
+        "postprocess",
+        "all"
+      ]
     }
   ]
 }
