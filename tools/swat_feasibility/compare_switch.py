@@ -9,6 +9,9 @@ The switch run starts with units A and B at reference fractions and switches to 
     reference fractions; from the switch year on, identical to the static run
   3 routing-unit outputs: A and B differ before the switch and match after it; control units match in every year
   4 lu_change_out.txt: exactly one HRU_FRACTION_CHANGE line, on 1 January of the switch year
+  5 the clone's per-hectare outputs from the switch year on, switch / static. Pass criterion, set on 2026-12-22 before the
+    run: sediment (sedyld) within 5% of the static run in the switch year (3.55 times without make_switch.py roughfix,
+    job 28880). The other columns are reported, not judged.
 Writes <out>/comparison_<switch run name>.json and .md. No value is filled: missing files are reported.
 
 usage: python compare_switch.py <static run> <switch run> <changes.json> <out folder>
@@ -141,6 +144,22 @@ if s is not None and w is not None:
                               "flo": float(r.get("flo", np.nan)), "no3": float(r.get("no3", np.nan)),
                               "sed": float(r.get("sed", np.nan))})
 
+# 5 the clone, per hectare: switch / static from the switch year on
+res["clone"] = []
+for name in ["hru_wb_yr", "hru_nb_yr", "hru_ls_yr", "hru_pw_yr"]:
+    s, w = out_csv(STATIC, name), out_csv(SWITCH, name)
+    if s is None or w is None:
+        continue
+    for yr in sorted(y for y in s.index.get_level_values("yr").unique() if y >= YEAR):
+        for c in s.columns:
+            a, b = float(w.at[(CLONE, yr), c]), float(s.at[(CLONE, yr), c])
+            if a != b:
+                res["clone"].append({"file": name, "yr": int(yr), "column": c, "static": b, "switch": a,
+                                     "ratio": a / b if b else None})
+            if c == "sedyld" and yr == YEAR:
+                res["clone_sediment"] = {"static_t_ha": b, "switch_t_ha": a, "ratio": a / b,
+                                         "pass_within_5pct": abs(a / b - 1) <= 0.05}
+
 # 4 switch log
 f = SWITCH / "lu_change_out.txt"
 if f.exists():
@@ -170,6 +189,9 @@ if res["ru"]:
     d = pd.DataFrame(res["ru"])
     md += [d[d.role != "control"].to_string(index=False), "",
            "controls: " + d[d.role == "control"].groupby("yr")[["ratio_min", "ratio_max"]].agg(["min", "max"]).to_string()]
+md += ["", "## 5 Clone per hectare, switch / static (differing columns only)", "",
+       f"Sediment criterion (within 5%): {res.get('clone_sediment')}", "",
+       pd.DataFrame(res["clone"]).to_string(index=False) if res["clone"] else "(no differences)"]
 md += ["", "## Missing", ""] + [f"- {m}" for m in res["missing"]]
 (OUT / f"{stem}.md").write_text("\n".join(md) + "\n")
 print("\n".join(md))

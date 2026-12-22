@@ -18,17 +18,25 @@ per-HRU array (wet_initial.f90 fills wet_hyd(ihru)); a wetland whose entry numbe
 gets zero volume. With wetfix every wetland.wet row points to one hydrology.wet entry whose number is a wetland HRU's.
 It is applied only when all hydrology.wet entries have identical values, so no parameter changes.
 
-usage: python make_switch.py <ref run> <static run> <out run> <changes.json> <clone area ha> <switch year> [wetfix]
+Optional argument roughfix: works around a second SWAT+ limitation (rev 61.0.1). Time of concentration (tc) and surface
+runoff lag are computed once at the start from the HRU area then (time_conc_init.f90) and not after hru_fr_change, so a
+clone started at 0.01 ha keeps a far too short tc and 3.55 times the static run's sediment per ha (job 28880). With
+roughfix the clone gets its own landuse.lum and ovn_table.lum rows, identical to its land use's rows except for the
+overland roughness n, which is solved so that tc at the start area equals tc at the area after the switch with the real n.
+In rev 61.0.1 n is used only for time of concentration. The solved n is a numerical correction, not a physical roughness.
+
+usage: python make_switch.py <ref run> <static run> <out run> <changes.json> <clone area ha> <switch year> [wetfix] [roughfix]
 """
-import json, shutil, sys
+import json, math, shutil, sys
 from pathlib import Path
 import pandas as pd
 
 REF, STATIC, OUT, CHG = map(Path, sys.argv[1:5])
 CLONE_AREA, YEAR = float(sys.argv[5]), int(sys.argv[6])
-WETFIX = sys.argv[7:] == ["wetfix"]
-if sys.argv[7:] and not WETFIX:
-    sys.exit(f"unknown option {sys.argv[7:]}; the only option is wetfix")
+OPTS = sys.argv[7:]
+if set(OPTS) - {"wetfix", "roughfix"} or len(set(OPTS)) != len(OPTS):
+    sys.exit(f"unknown or repeated option in {OPTS}; the options are wetfix and roughfix")
+WETFIX, ROUGHFIX = "wetfix" in OPTS, "roughfix" in OPTS
 chg = json.loads(CHG.read_text())
 A, B = chg["unit_A"], chg["unit_B"]
 CLONE = chg["clone"]["id"]
@@ -148,9 +156,61 @@ if WETFIX:
     print(f"wetfix: {n} wetland.wet rows now point to {target} (entry {k}, HRU {k} is a wetland); "
           f"all {len(hyd)} hydrology.wet entries are identical")
 
+# 6 optional roughness correction for the clone (see the docstring)
+
+
+def tconc(area_ha, n, slope, slope_len):
+    """HRU time of concentration in hours, as in time_conc_init.f90 (rev 61.0.1)."""
+    t_ov = .0556 * (slope_len * n) ** .6 / (slope + .0001) ** .3
+    ch_l = .5 * math.sqrt(area_ha / 2)
+    return t_ov + .31 * ch_l * n ** .75 / ((area_ha / 100) ** .125 * (.5 * slope + .001) ** .375)
+
+
+roughfix = None
+if ROUGHFIX:
+    k = [l.split() for l in cio if l.startswith("lum ")]
+    assert len(k) == 1 and {"landuse.lum", "ovn_table.lum"} <= set(k[0]), k
+    row = hd[hd.id == CLONE].iloc[0]
+    topo = pd.read_csv(OUT / "topography.hyd", sep=r"\s+", skiprows=1, engine="python").set_index("name").loc[row.topo]
+    lum, ovn = lines(OUT, "landuse.lum"), lines(OUT, "ovn_table.lum")
+    col = lum[1].split().index("ov_mann")
+    src = [l.split() for l in lum[2:] if l.split() and l.split()[0] == row.lu_mgt]
+    assert len(src) == 1, f"{row.lu_mgt}: {len(src)} rows in landuse.lum"
+    base = [l.split() for l in ovn[2:] if l.split() and l.split()[0] == src[0][col]]
+    assert len(base) == 1, f"{src[0][col]}: {len(base)} rows in ovn_table.lum"
+    n0, final = float(base[0][1]), float(con[CLONE])
+    goal = tconc(final, n0, topo.slp, topo.slp_len)
+    lo, hi = 1e-4, 1e4
+    assert tconc(CLONE_AREA, lo, topo.slp, topo.slp_len) < goal < tconc(CLONE_AREA, hi, topo.slp, topo.slp_len)
+    for _ in range(200):  # tc rises with n, so bisection on log n
+        n = math.sqrt(lo * hi)
+        lo, hi = (n, hi) if tconc(CLONE_AREA, n, topo.slp, topo.slp_len) < goal else (lo, n)
+    n = float(f"{n:.6f}")
+    got = tconc(CLONE_AREA, n, topo.slp, topo.slp_len)
+    assert abs(got / goal - 1) < 1e-4, (got, goal)
+    lu_new, ovn_new = f"{row.lu_mgt}_c{CLONE}", f"ovn_c{CLONE}"
+    assert not any(l.split()[:1] in ([lu_new], [ovn_new]) for l in lum + ovn)
+    p = list(src[0])
+    p[0], p[col] = lu_new, ovn_new
+    (OUT / "landuse.lum").write_text("\n".join([l for l in lum if l.strip()] + ["  ".join(p)]) + "\n")
+    (OUT / "ovn_table.lum").write_text("\n".join([l for l in ovn if l.strip()] + [
+        f"{ovn_new}  {n:.6f}  {n:.6f}  {n:.6f}  tc_correction_not_physical"]) + "\n")
+    h = lines(OUT, "hru-data.hru")
+    k = by_id(h)[CLONE]
+    p = h[k].split()
+    assert p[5] == row.lu_mgt, p
+    p[5] = lu_new
+    h[k] = "  ".join(p)
+    (OUT / "hru-data.hru").write_text("\n".join(h) + "\n")
+    roughfix = {"land_use": lu_new, "n_real": n0, "n_corrected": n, "area_after_switch_ha": final,
+                "tc_after_switch_h": goal, "tc_start_corrected_h": got,
+                "tc_start_uncorrected_h": tconc(CLONE_AREA, n0, topo.slp, topo.slp_len)}
+    print(f"roughfix: clone {CLONE} uses {lu_new} with n {n} instead of {n0}; tc at {CLONE_AREA} ha {got:.4f} h, target "
+          f"{goal:.4f} h at {final:.0f} ha (uncorrected {roughfix['tc_start_uncorrected_h']:.4f} h)")
+
 info = {"switch_year": YEAR, "clone_area_start_ha": CLONE_AREA, "trigger_hru": int(trig.id),
         "trigger_lu_mgt": trig.lu_mgt, "lsu_file": LSU_UPD, "ru_file": RU_UPD, "ls_area_ha": total,
-        "wetfix": wetfix}
+        "wetfix": wetfix, "roughfix": roughfix}
 (OUT / "switch.json").write_text(json.dumps(info, indent=1))
 print(f"{OUT.name}: units {A}, {B} at reference fractions, clone {CLONE} at {CLONE_AREA} ha; switch to the static "
       f"fractions on {YEAR}-01-01, triggered by HRU {trig.id} ({trig.lu_mgt})")

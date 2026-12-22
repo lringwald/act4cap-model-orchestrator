@@ -76,8 +76,9 @@ swat_feasibility = routine("SWAT+ HRU re-weighting feasibility test", {
 }, cores=4, ram_gb=24, hours=24, command="/app/tools/swat_feasibility/run.sh", local_gb=40)
 
 # Land-use switch test, 2026-12-21 (decision 4: carry the model state by switching HRU fractions inside one run).
-# Three runs at once (static re-weighted, switch with the clone at 0 ha and at 0.01 ha), 1985-1986, switch on
-# 1986-01-01. Each run took about 5 GB in job 28794, so 32 GB.
+# Three runs at once (static re-weighted; switch with the wetland workaround; the same plus the roughness correction
+# for the clone's time of concentration, 2026-12-22), 1985-1986, switch on 1986-01-01.
+# Each run took about 5 GB in job 28794, so 32 GB.
 swat_switch = routine("SWAT+ land-use switch test", {
     "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
     "SIM_END_YEAR": "1986",
