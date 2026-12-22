@@ -3,6 +3,8 @@
 The switch run starts with units A and B at reference fractions and switches to the static run's fractions on
 1 January of the switch year (make_switch.py). Expected, if SWAT+ carries every HRU's state through the switch:
   1 HRU outputs (per hectare) identical to the static run in every year, for every HRU including the clone
+    (reported separately for the switched HRUs of units A and B with the clone, and for all other HRUs; job 28873
+    found 6,763 wetland HRUs among the others, the hru_fr_change wetland defect that make_switch.py wetfix avoids)
   2 landscape-unit outputs of A and B: before the switch, the sub_frac-weighted sum of HRU outputs with the
     reference fractions; from the switch year on, identical to the static run
   3 routing-unit outputs: A and B differ before the switch and match after it; control units match in every year
@@ -21,6 +23,7 @@ chg = json.loads(CHG.read_text())
 sw = json.loads((SWITCH / "switch.json").read_text())
 A, B, C, CLONE, YEAR = chg["unit_A"], chg["unit_B"], chg["unit_C"], chg["clone"]["id"], sw["switch_year"]
 ROLE = {A: "A", B: "B", C: "C"}
+SWITCHED = {int(h) for h in chg["area_ref"]} | {CLONE}  # HRUs whose area the switch changes
 res = {"switch_run": SWITCH.name, "switch": sw, "missing": []}
 
 
@@ -93,9 +96,12 @@ for name in ["hru_wb_yr", "hru_nb_yr", "hru_ls_yr", "hru_pw_yr"]:
         ss, ww = s.xs(yr, level="yr"), w.xs(yr, level="yr")
         common = ss.index.intersection(ww.index)
         diff = (ww.loc[common, ss.columns] - ss.loc[common]).abs()
+        differs = diff.max(axis=1) > 0
         res["hru"].append({"file": name, "yr": int(yr), "hrus": len(common),
                            "hrus_only_in_one_run": int(len(ss.index.symmetric_difference(ww.index))),
-                           "hrus_differing": int((diff.max(axis=1) > 0).sum()),
+                           "hrus_differing": int(differs.sum()),
+                           "switched_differing": int(differs[differs.index.isin(SWITCHED)].sum()),
+                           "others_differing": int(differs[~differs.index.isin(SWITCHED)].sum()),
                            "max_abs_diff": float(np.nanmax(diff.values)),
                            "clone_present": bool(CLONE in common),
                            "clone_max_abs_diff": float(np.nanmax(diff.loc[CLONE].values)) if CLONE in common else None})

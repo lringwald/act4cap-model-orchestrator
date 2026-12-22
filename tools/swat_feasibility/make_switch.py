@@ -12,7 +12,13 @@ static run's fractions. Unit C is renormalised from the start in both runs (a te
 The table is evaluated for every HRU every day (time_control.f90), and scen_dtl.upd's max_hits is not used, so it
 is tied to one HRU through a land_use condition on a management name that only that HRU has; it fires once.
 
-usage: python make_switch.py <ref run> <static run> <out run> <changes.json> <clone area ha> <switch year>
+Optional 7th argument wetfix: works around a SWAT+ defect (rev 61.0.1 and main 6dfbf9b, job 28873). hru_fr_change
+resets every wetland HRU's volumes from wet_hyd(ihyd), ihyd being the hydrology.wet entry number, while wet_hyd is a
+per-HRU array (wet_initial.f90 fills wet_hyd(ihru)); a wetland whose entry number is the number of a non-wetland HRU
+gets zero volume. With wetfix every wetland.wet row points to one hydrology.wet entry whose number is a wetland HRU's.
+It is applied only when all hydrology.wet entries have identical values, so no parameter changes.
+
+usage: python make_switch.py <ref run> <static run> <out run> <changes.json> <clone area ha> <switch year> [wetfix]
 """
 import json, shutil, sys
 from pathlib import Path
@@ -20,6 +26,9 @@ import pandas as pd
 
 REF, STATIC, OUT, CHG = map(Path, sys.argv[1:5])
 CLONE_AREA, YEAR = float(sys.argv[5]), int(sys.argv[6])
+WETFIX = sys.argv[7:] == ["wetfix"]
+if sys.argv[7:] and not WETFIX:
+    sys.exit(f"unknown option {sys.argv[7:]}; the only option is wetfix")
 chg = json.loads(CHG.read_text())
 A, B = chg["unit_A"], chg["unit_B"]
 CLONE = chg["clone"]["id"]
@@ -73,7 +82,7 @@ for k, l in enumerate(lsu):
 shutil.copy2(STATIC / "rout_unit.ele", OUT / RU_UPD)
 
 # 3 trigger HRU: the first HRU outside units A, B and C whose management name no other HRU has
-hd = pd.read_csv(STATIC / "hru-data.hru", sep=r"\s+", skiprows=1, engine="python")
+hd = pd.read_csv(STATIC / "hru-data.hru", sep=r"\s+", skiprows=1, engine="python", keep_default_na=False)  # "null" stays text
 touched = set(ref_area) | {CLONE} | set(chg["unit_C_hrus"])
 counts = hd.lu_mgt.value_counts()
 cand = hd[hd.lu_mgt.map(counts).eq(1) & ~hd.id.isin(touched)]
@@ -109,8 +118,39 @@ p[3] = "scen_lu.dtl"
 cio[k[0]] = "".join(f"{t:<18}" for t in p)
 (OUT / "file.cio").write_text("\n".join(cio) + "\n")
 
+# 5 optional wetland workaround (see the docstring)
+wetfix = None
+if WETFIX:
+    ids = hd.id.tolist()
+    assert ids == list(range(1, len(ids) + 1)), "hru-data.hru ids are not 1..n, so HRU number != array index"
+    hy = lines(OUT, "hydrology.wet")
+    hyd = pd.read_csv(OUT / "hydrology.wet", sep=r"\s+", skiprows=1, engine="python")
+    assert len(hyd) == len(hy) - 2, "hydrology.wet has lines that are not entries"
+    vals = hyd.drop(columns="name")
+    if not (vals == vals.iloc[0]).all().all():
+        sys.exit("hydrology.wet entries differ; repointing would change parameters, so wetfix is refused")
+    wet_hrus = set(hd.id[hd.surf_stor.ne("null")])
+    wl_names = {l.split()[1] for l in lines(OUT, "wetland.wet")[2:] if l.split()}
+    assert set(hd.surf_stor[hd.id.isin(wet_hrus)]) <= wl_names and len(wet_hrus) < len(hd), "wetland HRUs not as expected"
+    k = next(i for i in range(1, len(hyd) + 1) if i in wet_hrus)  # entry number = per-HRU index of a wetland
+    target = hyd.name.iloc[k - 1]
+    wl = lines(OUT, "wetland.wet")
+    col = wl[1].split().index("hyd")
+    n = 0
+    for i in range(2, len(wl)):
+        p = wl[i].split()
+        if p:
+            n += p[col] != target
+            p[col] = target
+            wl[i] = "  ".join(p)
+    (OUT / "wetland.wet").write_text("\n".join(wl) + "\n")
+    wetfix = {"hydrology_entry": target, "entry_number": k, "rows_repointed": n, "wetland_hrus": len(wet_hrus)}
+    print(f"wetfix: {n} wetland.wet rows now point to {target} (entry {k}, HRU {k} is a wetland); "
+          f"all {len(hyd)} hydrology.wet entries are identical")
+
 info = {"switch_year": YEAR, "clone_area_start_ha": CLONE_AREA, "trigger_hru": int(trig.id),
-        "trigger_lu_mgt": trig.lu_mgt, "lsu_file": LSU_UPD, "ru_file": RU_UPD, "ls_area_ha": total}
+        "trigger_lu_mgt": trig.lu_mgt, "lsu_file": LSU_UPD, "ru_file": RU_UPD, "ls_area_ha": total,
+        "wetfix": wetfix}
 (OUT / "switch.json").write_text(json.dumps(info, indent=1))
 print(f"{OUT.name}: units {A}, {B} at reference fractions, clone {CLONE} at {CLONE_AREA} ha; switch to the static "
       f"fractions on {YEAR}-01-01, triggered by HRU {trig.id} ({trig.lu_mgt})")

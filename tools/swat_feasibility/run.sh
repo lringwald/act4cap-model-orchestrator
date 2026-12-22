@@ -12,7 +12,8 @@
 # TEST=reweight (default): the reference run and the static re-weighted run (decision 2).
 # TEST=switch: the static re-weighted run and two runs that start at the reference fractions of units A and B and
 #   switch to the static fractions on 1 January of SIM_END_YEAR during the run (make_switch.py; decision 4: carry the
-#   state by switching land use inside one run). The clone starts at 0 ha in run_switch0 and 0.01 ha in run_switch_eps.
+#   state by switching land use inside one run). The clone starts at 0.01 ha (0 ha crashes SWAT+ at start, job 28873).
+#   run_switch_eps is as in job 28873; run_switch_wet adds the wetland workaround (make_switch.py wetfix).
 set -euo pipefail
 TEST="${TEST:-reweight}"
 case "$TEST" in reweight|switch) ;; *) echo "ERROR: TEST must be reweight or switch, not '$TEST'" >&2; exit 1;; esac
@@ -75,9 +76,9 @@ else
   [ "$SIM_END_YEAR" -ge 1986 ] || { log "ERROR: the switch test needs at least two years"; exit 1; }
   python3 -I "$HERE/make_runs.py" "$LOCAL/TxtInOut_ref" "$LOCAL/run_ref" "$LOCAL/$EXE_NAME" "$SIM_END_YEAR" yearly | tee -a "$OUT/job.log"
   python3 -I "$HERE/reweight.py" "$LOCAL/run_ref" "$LOCAL/run_static" "$OUT/changes.json" | tee -a "$OUT/job.log"
-  python3 -I "$HERE/make_switch.py" "$LOCAL/run_ref" "$LOCAL/run_static" "$LOCAL/run_switch0" "$OUT/changes.json" 0 "$SIM_END_YEAR" | tee -a "$OUT/job.log"
   python3 -I "$HERE/make_switch.py" "$LOCAL/run_ref" "$LOCAL/run_static" "$LOCAL/run_switch_eps" "$OUT/changes.json" 0.01 "$SIM_END_YEAR" | tee -a "$OUT/job.log"
-  RUNS=(run_static run_switch0 run_switch_eps)  # run_ref is only the template for the others and is not run
+  python3 -I "$HERE/make_switch.py" "$LOCAL/run_ref" "$LOCAL/run_static" "$LOCAL/run_switch_wet" "$OUT/changes.json" 0.01 "$SIM_END_YEAR" wetfix | tee -a "$OUT/job.log"
+  RUNS=(run_static run_switch_eps run_switch_wet)  # run_ref is only the template for the others and is not run
 fi
 
 export WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" WINEPREFIX=/tmp/wineprefix_swatplus
@@ -119,7 +120,7 @@ for r in "${RUNS[@]}"; do
     if [ -s "$f" ]; then cp "$f" "$OUT/$r/"; fi
   done
   for f in time.sim print.prt file.cio hru.con hru-data.hru rout_unit.ele rout_unit.def ls_unit.ele ls_unit.def object.cnt \
-           scen_lu.dtl scen_dtl.upd switch.json; do
+           scen_lu.dtl scen_dtl.upd switch.json wetland.wet; do
     if [ -f "$d/$f" ]; then cp "$d/$f" "$OUT/$r/input_$f"; fi
   done
   for f in "$d"/lsu_*.ele "$d"/ru_*.ele; do  # switch files (an unmatched pattern stays literal and is skipped)
@@ -133,7 +134,7 @@ if [ "$TEST" = reweight ]; then
   python3 -I "$HERE/compare.py" "$LOCAL/run_ref" "$LOCAL/run_test" "$OUT/changes.json" "$OUT" | tee -a "$OUT/job.log"
 else
   grep -q "exit=0" "$LOCAL/run_static/run_status.txt" || { log "ERROR: the static run failed; nothing to compare with"; exit 1; }
-  for r in run_switch0 run_switch_eps; do
+  for r in run_switch_eps run_switch_wet; do
     if grep -q "exit=0" "$LOCAL/$r/run_status.txt"; then
       python3 -I "$HERE/compare_switch.py" "$LOCAL/run_static" "$LOCAL/$r" "$OUT/changes.json" "$OUT" | tee -a "$OUT/job.log"
     else
