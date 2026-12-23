@@ -25,3 +25,6 @@ scratch/
 
 # Vendored gamble-cascade: every file of the pinned commit, including its Git LFS pointer files (*.parquet, *.tif, ...)
 !vendor/gamble-cascade/**
+.code_state.json
+__pycache__/
+*.pyc

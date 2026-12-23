@@ -80,6 +80,48 @@ bio_output_years <- function(transition_years, run_periods) {
   sort(unique(c(first - 10L, transition_years)))
 }
 
+# Outside-model land (classes ending in "_other"): zones of the start map that the macro model gives no target, kept
+# unchanged by the downscaling (e.g. MAGNET 2026-12: GBR, GRC, CYP, MLT). It is exogenous to the model, so no
+# downstream model scores it (decision 2026-12-22): its rows are taken out before ACT4CAPbiodiversity and its area is
+# reported per region and year. It must never change class; a transition from or into it stops the run.
+# What a biodiversity result depends on. The downscaling it reads must carry a stamp (R/cascade_interface.R) made by
+# the same code state; its stamp file enters byte for byte, so a recomputed downscaling never meets old results.
+bio_stage_stamp <- function(model, scenario, downscale_outputs, pkg_fp, max_uncovered_share, trial) {
+  lu <- downscale_outputs$lu_file
+  sp <- if (!is.null(lu) && nzchar(lu)) file.path(dirname(lu), 'act4cap_downscale_stamp.json') else NA_character_
+  if (is.na(sp) || !file.exists(sp))
+    stop(sprintf('Downscaled output %s has no act4cap_downscale_stamp.json: the code and macro input that made it are unknown, so biodiversity is not computed from it.',
+                 as.character(lu)), call. = FALSE)
+  ds <- jsonlite::read_json(sp)
+  state <- act4cap_code_state()$state
+  if (!identical(ds$orchestrator_code_state, state))
+    stop(sprintf('Downscaled output in %s was made by code state %s, this run is %s: rerun the downscaling with this code.',
+                 dirname(lu), as.character(ds$orchestrator_code_state %||% 'none'), state), call. = FALSE)
+  if (!identical(tolower(ds$model), tolower(model)) || !identical(tolower(ds$scenario), tolower(scenario)))
+    stop(sprintf('Downscaled output in %s is for %s/%s, not %s/%s.', dirname(lu), ds$model, ds$scenario, model, scenario), call. = FALSE)
+  list(model = tolower(model), scenario = tolower(scenario), orchestrator_code_state = state,
+       input_file = ds$input_file, input_sha256 = ds$input_sha256, downscale_stamp_sha256 = cli::hash_file_sha256(sp),
+       bio_pkg_fingerprint = pkg_fp$fingerprint, max_uncovered_share = max_uncovered_share, trial = isTRUE(trial))
+}
+
+bio_outside_model <- function(luc_dt) {
+  is_out <- function(x) grepl('_other$', x)
+  dt <- as.data.table(luc_dt)
+  moved <- dt[xor(is_out(from_class), is_out(to_class)) | (is_out(from_class) & from_class != to_class)]
+  if (nrow(moved))
+    stop(sprintf('Outside-model (*_other) land changes class in %d transition row(s), %.6g km2, e.g. %s: it is exogenous and must stay unchanged.',
+                 nrow(moved), sum(moved$value),
+                 paste(utils::head(unique(sprintf('%s -> %s (%s %d)', moved$from_class, moved$to_class, moved$Ns_reg, moved$year)), 5),
+                       collapse = '; ')), call. = FALSE)
+  out <- dt[is_out(from_class)]
+  first <- min(dt$year)
+  per_year <- if (nrow(out)) out[, .(outside_model_km2 = sum(value)), by = .(Ns_reg, year)] else
+    data.table(Ns_reg = character(), year = integer(), outside_model_km2 = numeric())
+  # the start state (first transition year - 10) holds what the first transitions start from
+  per_year <- rbind(per_year[year == first][, year := first - 10L], per_year)
+  list(model = dt[!is_out(from_class)], outside = per_year, classes = sort(unique(out$from_class)))
+}
+
 # Share of the area that got no BII or no cSAR value, over all regions, per period (from get_biodiversity()$coverage)
 bio_uncovered_shares <- function(coverage) {
   cv <- as.data.table(coverage)
@@ -175,20 +217,21 @@ run_act4cap_biodiversity_postprocess <- function(model,
   coverage_csv        <- file.path(bio_out_dir, sprintf('biodiversity_link_coverage_%s.csv', fn$tag))
   manifest_json       <- file.path(bio_out_dir, sprintf('biodiversity_link_manifest_%s.json', fn$tag))
 
-  # Fingerprint of the vendored package (code, data, crosswalk), recorded with the outputs and checked before reuse
+  # Fingerprint of the vendored package (code, data, crosswalk), recorded with the outputs
   pkg_fp <- bio_pkg_fingerprint(bio_dir)
+  bio_stamp <- bio_stage_stamp(model, scenario, downscale_outputs, pkg_fp, max_uncovered_share, is_trial)
 
   # Check if outputs already exist (unless force = TRUE or downscaling was freshly recomputed)
   upstream_fresh <- identical(downscale_outputs$cached, FALSE)
   # A stage is complete only when its composite RDS exists: it is written last, after the summaries, the cell parquet
   # and every raster, and lists the rasters. A run that failed part-way (job 22770: CSVs and parquet written, rasters
-  # failed) leaves no RDS and is recomputed instead of being reused as complete. Outputs made with another version of
-  # the package (other fingerprint, or none recorded) are recomputed, not reused.
+  # failed) leaves no RDS and is recomputed instead of being reused as complete. Outputs are reused only with a stamp
+  # identical to this run's (code state, macro input, the downscaling read, package fingerprint, settings).
   stage_complete <- function() {
     if (!all(file.exists(c(bii_csv, csar_csv, target_cell_parquet, coverage_csv, composite_rds)))) return(FALSE)
     rds <- tryCatch(readRDS(composite_rds), error = function(e) NULL)
-    if (is.null(rds) || !identical(rds$metadata$bio_pkg$fingerprint, pkg_fp$fingerprint)) {
-      cli_alert_info('Existing biodiversity outputs were made with another version of ACT4CAPbiodiversity; recomputing.')
+    if (is.null(rds) || !stamps_identical(rds$metadata$stamp, bio_stamp)) {
+      cli_alert_info('Existing biodiversity outputs were made from other code, inputs or settings; recomputing in a fresh folder.')
       return(FALSE)
     }
     rs <- rds$rasters
@@ -214,7 +257,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
     ))
   }
 
-  if (!dir.exists(bio_out_dir)) dir.create(bio_out_dir, recursive = TRUE)
+  prepare_fresh_stage_dir(bio_out_dir, 'Biodiversity')
 
   # 1. Load ACT4CAPbiodiversity package (stops if it cannot be loaded)
   pkg_load <- ensure_act4cap_biodiversity_pkg(bio_dir)
@@ -256,7 +299,10 @@ run_act4cap_biodiversity_postprocess <- function(model,
       "Authentic Land Use Change transition table (_luc_%s.parquet) not found for %s (%s). Synthesizing gross transitions from net land-use stocks via 'OLD' is prohibited.",
       tolower(scenario), toupper(model), scenario
     ), call. = FALSE)
-  }
+  }  # The transitions must come from the stamped folder of the downscaled land use (bio_stage_stamp)
+  if (!identical(normalizePath(dirname(luc_file), winslash = '/'), normalizePath(dirname(downscale_outputs$lu_file), winslash = '/')))
+    stop(sprintf('Transitions file %s is not in the folder of the stamped land-use output (%s).', luc_file, dirname(downscale_outputs$lu_file)), call. = FALSE)
+
 
   # Master grid parquet for SimUID -> EEA_<res>ID spatial aggregation
   # The same 1 km master mapping the downscaling run used (its sources_metadata.csv); stops if it is not available
@@ -322,6 +368,15 @@ run_act4cap_biodiversity_postprocess <- function(model,
   if (nrow(luc_dt) == 0) {
     stop(sprintf('No positive land-use transition records in %s for %s (%s).', basename(luc_file), toupper(model), scenario), call. = FALSE)
   }
+  # Outside-model land (*_other) is exogenous: taken out here, reported in the coverage table and the manifest
+  outside <- bio_outside_model(luc_dt)
+  luc_dt <- outside$model
+  if (nrow(luc_dt) == 0)
+    stop(sprintf('All land of %s (%s) is outside-model (*_other); nothing for biodiversity.', toupper(model), scenario), call. = FALSE)
+  if (length(outside$classes))
+    cli_alert_info(sprintf('Outside-model land left out of biodiversity (exogenous, no class change): %s; %.0f km2 in %s.',
+                           paste(outside$classes, collapse = ', '), sum(outside$outside[year == min(year), outside_model_km2]),
+                           paste(sort(unique(outside$outside$Ns_reg)), collapse = ', ')))
 
   if (is_trial && uniqueN(luc_dt$ns) > 250L) {
     keep_ns <- head(sort(unique(luc_dt$ns)), 250L)
@@ -332,8 +387,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
   cli_alert_info('Processing {nrow(luc_dt)} land-use transition records through ACT4CAPbiodiversity...')
 
   # Every land class of the transitions must be in the package's AgMIP crosswalk (agmip_lc_class): a class missing there
-  # gets no BII/cSAR coefficient and its area drops out without notice. MAGNET's 2026-12 outputs carry OLD|FOR and
-  # *_other classes (about 1.18 million km2 of transitions into them in full_magnet_dec); how to classify them is open.
+  # gets no BII/cSAR coefficient and its area drops out without notice. (*_other land is already taken out above.)
   lc_cw <- local({ e <- new.env(); utils::data("agmip_lc_class", package = "ACT4CAPbiodiversity", envir = e); e$agmip_lc_class$LC })
   unmapped <- luc_dt[!(from_class %in% lc_cw) | !(to_class %in% lc_cw)]
   if (nrow(unmapped) > 0) {
@@ -364,8 +418,8 @@ run_act4cap_biodiversity_postprocess <- function(model,
   start_year <- min(luc_dt$year) - 10L
   luc_tot <- rbind(luc_tot, luc_dt[year == min(year), .(Ns_reg, year = start_year, luc_km2 = value)][, .(luc_km2 = sum(luc_km2)), by = .(Ns_reg, year)])
   if (!is.null(downscale_outputs$lu_file) && grepl('\\.parquet$', downscale_outputs$lu_file, ignore.case = TRUE)) {
-    lu_start <- as.data.table(arrow::read_parquet(downscale_outputs$lu_file, col_select = c('Ns_reg', 'year', 'ns', 'value')))[
-      year == start_year & ns %in% unique(luc_dt$ns), .(lu_km2 = sum(value)), by = Ns_reg]
+    lu_start <- as.data.table(arrow::read_parquet(downscale_outputs$lu_file, col_select = c('Ns_reg', 'year', 'ns', 'lu', 'value')))[
+      year == start_year & ns %in% unique(luc_dt$ns) & !grepl('_other$', lu), .(lu_km2 = sum(value)), by = Ns_reg]
     luc_tot <- merge(luc_tot, lu_start[, .(Ns_reg, year = start_year, lu_km2)], by = c('Ns_reg', 'year'), all.x = TRUE)
   }
   area_chk <- merge(luc_tot, abn_tot, by = c('Ns_reg', 'year'), all = TRUE)
@@ -416,6 +470,9 @@ run_act4cap_biodiversity_postprocess <- function(model,
   setnames(coverage_dt, c('REGION', 'times'), c('Ns_reg', 'year'))
   coverage_dt <- coverage_dt[year %in% input_years]
   unc <- bio_uncovered_shares(setnames(copy(coverage_dt), c('Ns_reg', 'year'), c('REGION', 'times')))
+  # outside-model land: reported beside the coverage, not part of the biodiversity area or the uncovered shares
+  coverage_dt <- merge(coverage_dt, outside$outside[year %in% input_years], by = c('Ns_reg', 'year'), all = TRUE)
+  coverage_dt[is.na(outside_model_km2), outside_model_km2 := 0]
   coverage_dt[, `:=`(model = toupper(model), scenario = scenario)]
   setcolorder(coverage_dt, c('model', 'scenario', 'Ns_reg', 'year'))
   safe_fwrite(coverage_dt, coverage_csv)
@@ -567,7 +624,8 @@ run_act4cap_biodiversity_postprocess <- function(model,
   # 9. Manifest (JSON, readable without R) and composite RDS, written last
   manifest <- list(
     model = toupper(model), scenario = scenario, tag = fn$tag, trial = is_trial, created = format(Sys.time(), '%Y-%m-%d %H:%M:%S %Z'),
-    orchestrator_commit = tryCatch(system('git rev-parse HEAD', intern = TRUE, ignore.stderr = TRUE), error = function(e) NA_character_),
+    stamp = bio_stamp,
+    orchestrator_code = act4cap_code_state()[c('state', 'commit', 'dirty', 'source')],
     bio_pkg = c(pkg_load, pkg_fp),
     inputs = list(luc_file = normalizePath(luc_file, winslash = '/'), luc_sha256 = cli::hash_file_sha256(luc_file),
                   lu_file = if (!is.null(downscale_outputs$lu_file)) normalizePath(downscale_outputs$lu_file, winslash = '/') else NA,
@@ -576,6 +634,9 @@ run_act4cap_biodiversity_postprocess <- function(model,
     years = input_years,
     max_uncovered_share = max_uncovered_share,
     uncovered_shares = unc,
+    outside_model = list(classes = outside$classes, note = 'exogenous *_other land, left out of biodiversity (no class assigned)',
+                         km2_by_year = outside$outside[, .(outside_model_km2 = sum(outside_model_km2)), by = year],
+                         regions = sort(unique(outside$outside$Ns_reg))),
     outputs = list(bii_csv = basename(bii_csv), csar_csv = basename(csar_csv), cell_parquet = basename(cell_parquet),
                    coverage_csv = basename(coverage_csv), rasters = basename(unlist(tifs))))
   jsonlite::write_json(manifest, manifest_json, auto_unbox = TRUE, pretty = TRUE, digits = NA)
@@ -597,6 +658,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
       bio_dir           = bio_dir,
       has_act4cap_pkg   = has_pkg,
       bio_pkg           = c(pkg_load, pkg_fp),
+      stamp             = bio_stamp,
       master_mapping    = master_map_file,
       years             = input_years,
       coverage_csv      = coverage_csv,

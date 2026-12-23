@@ -60,7 +60,9 @@ resolve_git_provenance <- function(gamble_dir = NULL) {
                                     jsonlite::read_json(file.path(gamble_dir, 'VENDOR_PROVENANCE.json')) else NULL,
     lfs_data_placement          = if (!is.null(gamble_dir) && file.exists(file.path(gamble_dir, '.lfs_placement.json')))
                                     jsonlite::read_json(file.path(gamble_dir, '.lfs_placement.json')) else NULL,
-    act4cap_biodiversity_version = bio_ver
+    act4cap_biodiversity_version = bio_ver,
+    # Code state of the repository that made this run (R/run_identity.R; also in every stage stamp)
+    orchestrator_code_state     = if (exists('act4cap_code_state', mode = 'function')) act4cap_code_state()[c('state', 'commit', 'dirty', 'source')] else NULL
   )
 }
 
@@ -100,12 +102,7 @@ synthesize_act4cap_results <- function(model,
   central_csv  <- fn$synthesis$central_csv
   manifest_file <- fn$synthesis$manifest_json
 
-  # Check if synthesis already exists and upstream inputs were cached
-  upstream_newly_computed <- (identical(swat_res$cached, FALSE)) || (identical(bio_res$cached, FALSE))
-  if (!force && file.exists(synth_csv) && !upstream_newly_computed) {
-    cli_alert_success('Reusing existing integrated multi-pillar synthesis CSV: {basename(synth_csv)} [FORCE=0]')
-    return(synth_csv)
-  }
+  # Always recomputed (it only reads the stage summaries): an earlier synthesis CSV is never reused
 
   cli_alert_info('Compiling cross-pillar synthesis for {toupper(model)} [{fn$tag}]...')
   if (!dir.exists(synth_dir)) dir.create(synth_dir, recursive = TRUE)

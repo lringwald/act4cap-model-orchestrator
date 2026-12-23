@@ -322,18 +322,49 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
   ))
 }
 
-# What a downscaling run depends on. Written as act4cap_downscale_stamp.json next to the outputs once the run has
-# finished; a later job reuses the outputs (FORCE=0) only when its own stamp is identical.
+# What a downscaling run depends on: the orchestrator code state (every file of the repository, vendored gamble-cascade
+# included; R/run_identity.R), the sha256 of the macro-model input, and the run settings. Written as
+# act4cap_downscale_stamp.json next to the outputs once the run has finished; outputs are taken over by a later stage
+# or job only when its own stamp is identical (check_downscale_stamp), wherever they were found.
 downscale_stamp_spec <- function(model, scenario, vintage_info, gamble_dir, years, grid_mapping) {
   vp <- file.path(gamble_dir, "VENDOR_PROVENANCE.json")
   if (!file.exists(vp)) stop("VENDOR_PROVENANCE.json missing in ", gamble_dir, ": cannot tell which gamble-cascade commit runs.", call. = FALSE)
+  if (is.null(vintage_info$sha256) || !grepl("^[0-9a-f]{64}$", vintage_info$sha256))
+    stop("Macro-model input ", vintage_info$name, " has no sha256: results cannot be tied to their input.", call. = FALSE)
   v <- jsonlite::read_json(vp)
   list(model = tolower(model), scenario = tolower(scenario),
+       orchestrator_code_state = act4cap_code_state()$state,
        input_file = vintage_info$name, input_sha256 = vintage_info$sha256,
        gamble_cascade_commit = v$gamble_cascade_commit, cascade_core_commit = v$cascade_core_commit,
        years = years, grid_mapping = grid_mapping)
 }
 downscale_stamp_path <- function(job_downscale_dir) file.path(job_downscale_dir, "act4cap_downscale_stamp.json")
+
+# The stamp this run expects for (model, scenario): years and grid mapping as handed to gamble-cascade
+expected_downscale_stamp <- function(model, scenario, vintage_info, gamble_dir, years) {
+  grid_mapping <- jsonlite::read_json(file.path(gamble_dir, "VENDOR_PROVENANCE.json"))$grid_mapping
+  if (is.null(grid_mapping) || !nzchar(grid_mapping))
+    stop("VENDOR_PROVENANCE.json names no grid_mapping: the master mapping of the run must be pinned.", call. = FALSE)
+  agmip_years <- if (is.null(years) || !nzchar(years) || tolower(years) == "all") "" else gsub("\\s", "", years)
+  list(stamp = downscale_stamp_spec(model, scenario, vintage_info, gamble_dir, if (nzchar(agmip_years)) agmip_years else "all", grid_mapping),
+       grid_mapping = grid_mapping, agmip_years = agmip_years)
+}
+
+# Stop unless the downscaled output next to lu_file carries exactly the expected stamp. Used for every downscaled
+# output a run takes over: its own job folder, an explicit DOWNSCALE_OUTPUT, and TASK=biodiversity/postprocess.
+check_downscale_stamp <- function(lu_file, stamp) {
+  sp <- downscale_stamp_path(dirname(lu_file))
+  if (!file.exists(sp))
+    stop(sprintf("Downscaled output %s has no %s: it did not finish under this orchestrator, so the code and input that made it are unknown. Recompute it with this code (TASK=all; FORCE=1 or a new VERSION_TAG).",
+                 lu_file, basename(sp)), call. = FALSE)
+  old_spec <- jsonlite::read_json(sp)[names(stamp)]
+  if (!stamps_identical(old_spec, stamp)) {
+    diff <- names(stamp)[!vapply(names(stamp), function(k) stamps_identical(old_spec[[k]], stamp[[k]]), logical(1))]
+    stop(sprintf("Downscaled output in %s was made from other code or inputs (differs in: %s; recorded %s, this run %s). Recompute it with this code (TASK=all; FORCE=1 or a new VERSION_TAG).",
+                 dirname(lu_file), paste(diff, collapse = ", "), stamp_json(old_spec[diff]), stamp_json(stamp[diff])), call. = FALSE)
+  }
+  invisible(sp)
+}
 
 run_act4cap_cascade_downscaling <- function(model,
                                            scenario,
@@ -376,30 +407,17 @@ run_act4cap_cascade_downscaling <- function(model,
   job_downscale_dir <- fn$downscaling$dir_path
   
   # Pinned master mapping and year selection handed to gamble-cascade (VENDOR_PROVENANCE.json; YEARS knob)
-  grid_mapping <- jsonlite::read_json(file.path(gamble_dir, "VENDOR_PROVENANCE.json"))$grid_mapping
-  if (is.null(grid_mapping) || !nzchar(grid_mapping))
-    stop("VENDOR_PROVENANCE.json names no grid_mapping: the master mapping of the run must be pinned.", call. = FALSE)
-  agmip_years <- if (is.null(years) || !nzchar(years) || tolower(years) == "all") "" else gsub("\\s", "", years)
-  stamp <- downscale_stamp_spec(model, scenario, vintage_info, gamble_dir, if (nzchar(agmip_years)) agmip_years else "all", grid_mapping)
+  exp_stamp <- expected_downscale_stamp(model, scenario, vintage_info, gamble_dir, years)
+  stamp <- exp_stamp$stamp; grid_mapping <- exp_stamp$grid_mapping; agmip_years <- exp_stamp$agmip_years
 
-  # 1. Reuse outputs of this job folder (FORCE=0) only when they carry a stamp identical to this job's: a land-use file
-  #    without one is from a run that did not finish, or predates stamps; with another stamp it came from other inputs
-  #    or code. Both stop the job instead of mixing outputs (set FORCE=1 or a new VERSION_TAG).
+  # 1. Reuse earlier outputs (FORCE=0; this job folder, or an explicit DOWNSCALE_OUTPUT) only when they carry a stamp
+  #    identical to this job's: same code state, same input sha256, same settings. A land-use file without a stamp is
+  #    from a run that did not finish or predates stamps; with another stamp it came from other code or inputs. Both
+  #    stop the job instead of mixing outputs (set FORCE=1 or a new VERSION_TAG).
   if (!force && downscale_output != "none") {
     existing <- locate_existing_downscaling(model, scenario, out_dir, gamble_dir, downscale_output = downscale_output, job_dir = job_dir)
     if (!is.null(existing$lu_file) && file.exists(existing$lu_file)) {
-      sp <- downscale_stamp_path(dirname(existing$lu_file))
-      old <- if (file.exists(sp)) jsonlite::read_json(sp) else NULL
-      old_spec <- if (!is.null(old)) old[names(stamp)] else NULL
-      if (is.null(old)) {
-        stop(sprintf("Downscaled output %s has no %s: the run that wrote it did not finish under this orchestrator. Set FORCE=1 to recompute or VERSION_TAG for a new folder.",
-                     existing$lu_file, basename(sp)), call. = FALSE)
-      }
-      if (!identical(jsonlite::toJSON(old_spec, auto_unbox = TRUE), jsonlite::toJSON(stamp, auto_unbox = TRUE))) {
-        stop(sprintf("Downscaled output in %s was made from other inputs or code (%s vs %s). Set FORCE=1 or a new VERSION_TAG.",
-                     dirname(existing$lu_file), jsonlite::toJSON(old_spec, auto_unbox = TRUE), jsonlite::toJSON(stamp, auto_unbox = TRUE)),
-             call. = FALSE)
-      }
+      check_downscale_stamp(existing$lu_file, stamp)
       cli_alert_success('Reusing finished downscaling with identical inputs and code: {basename(existing$lu_file)} [FORCE=0]')
       existing$input_vintage <- vintage_info
       existing$cached <- TRUE
@@ -429,13 +447,15 @@ run_act4cap_cascade_downscaling <- function(model,
     'scripts/run_downscaling.R'
   }
 
-  temp_dir_out <- if (.Platform$OS.type == "unix" && dir.exists("/tmp")) {
-    file.path("/tmp", "act4cap_intermediate", tolower(model), tolower(scenario))
-  } else {
-    file.path(out_dir, "intermediate", tolower(model), tolower(scenario))
-  }
-  if (!dir.exists(temp_dir_out)) dir.create(temp_dir_out, recursive = TRUE, showWarnings = FALSE)
-  if (!dir.exists(job_downscale_dir)) dir.create(job_downscale_dir, recursive = TRUE, showWarnings = FALSE)
+  # Intermediates: a new, empty folder for this call. gamble-cascade otherwise falls back to the newest intermediate of an
+  # earlier run with the same name (get_intermediate_path, intermediate_reuse); an empty folder holds none.
+  temp_root <- if (.Platform$OS.type == "unix" && dir.exists("/tmp")) file.path("/tmp", "act4cap_intermediate") else file.path(out_dir, "intermediate")
+  temp_dir_out <- file.path(temp_root, tolower(model), tolower(scenario),
+                            sprintf("%s_pid%d_%s", substr(stamp$orchestrator_code_state, 1, 10), Sys.getpid(), format(Sys.time(), "%Y%m%dT%H%M%OS3", tz = "UTC")))
+  if (dir.exists(temp_dir_out)) stop("Intermediate folder ", temp_dir_out, " already exists; refusing to share it with another run.", call. = FALSE)
+  dir.create(temp_dir_out, recursive = TRUE, showWarnings = FALSE)
+  # The job folder must not hold leftovers of an earlier attempt (they would mix with this run's outputs)
+  prepare_fresh_stage_dir(job_downscale_dir, "Downscaling")
   cmd <- sprintf('Rscript %s %s %s "%s" "%s" "%s" "%s"', script_cand, model, scenario, vintage_info$name, job_downscale_dir, temp_dir_out, eff_run_date)
   cli_alert_info('Executing: {cmd} inside {valid_gamble} (Input vintage: {vintage_info$name})')
   old_wd <- getwd()
@@ -485,6 +505,7 @@ run_act4cap_cascade_downscaling <- function(model,
     stop(sprintf('Cascade downscaling finished but no output land-use file could be found in %s.', job_downscale_dir))
   }
   res$input_vintage <- vintage_info
+  unlink(temp_dir_out, recursive = TRUE)  # this call's own intermediates; kept only when the run fails
   jsonlite::write_json(c(stamp, list(finished_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), lu_file = basename(res$lu_file))),
                        downscale_stamp_path(dirname(res$lu_file)), auto_unbox = TRUE, pretty = TRUE)
   return(res)

@@ -158,13 +158,13 @@ The routine accepts macro-model inputs with flexible vintage selection via the `
 - **Explicit Filename/Path**: Specify an exact input file (e.g. `20260428_compr_scens_merge_MAGNET_CluMondo_IMAGE_GLOBIOM_CAPRI.csv` or a custom dataset). The orchestrator locates it either by absolute path or searches candidate input directories.
 - **Named input only**: `INPUT_FILE` is required: one file name, or `model=file` pairs. It is looked up under `WORK_DIR/INPUT_DIR` (`<model>/`, `merged/`, top level), its sha256 is recorded, and a name found with different contents in two places stops the run. The former `"latest"` auto-detection (newest date prefix across several drives) was removed on 2026-12-18.
 
-## Step Output Auto-Resolution & Incremental Resumption
+## Run Identity & Reuse of Earlier Outputs (no stale results)
 
-The orchestrator enforces automatic incremental caching across all workflow stages via the `FORCE` knob:
-- **Default (`FORCE=0` / Resume mode)**:
-  - **Step 1 (Downscaling)**: Automatically checks if downscaled 10km land-use maps already exist for the `(model, scenario)` pair. If found, reuses them immediately and skips re-running downscaling.
-  - **Step 2A (SWAT+)**: Automatically checks if versioned summary CSV exists. If found, reuses it immediately and skips hydrological catchment re-simulation.
-  - **Step 2B (Biodiversity Link)**: Automatically checks if versioned BII, cSAR, and MSA summaries exist. If found, reuses them immediately and skips ecological metric re-evaluation.
-  - **Step 3 (Synthesis)**: If the final multi-pillar synthesis CSV exists and neither upstream submodel was freshly recomputed, reuses the existing synthesis dataset.
-- **Forced Re-computation (`FORCE=1` / Overwrite mode)**:
-  - Bypasses cached outputs and forces end-to-end execution, overwriting all artifacts on disk.
+Every result is tied to the code and the input that made it (`R/run_identity.R`, since 2026-12-22):
+- **Code state**: one sha256 over every file of this repository, vendored packages included (`tools/code_state.py`, written to `/app/.code_state.json` at image build time; outside the image computed from the git work tree with git's blob ids, so the same commit gives the same state). `.build_id` is its first 12 characters.
+- **Macro input**: the sha256 of the model's `INPUT_FILE`.
+- Both name the run folder (`..._c<code state, 10>_i<input sha256, 8>`) and go into every stage stamp: `act4cap_downscale_stamp.json` (downscaling) and the stamp in the biodiversity composite RDS and manifest (which also holds the downscaling stamp's sha256 and the package fingerprint).
+- **Reuse (`FORCE=0`)**: a stage's earlier outputs are taken over only when their stamp is identical to this run's. Downscaled output without a stamp, or with another one, stops the run, wherever it was found (job folder, explicit `DOWNSCALE_OUTPUT`, `TASK=biodiversity/postprocess`). Biodiversity reads only downscaling stamped by the same code state. Synthesis is always recomputed.
+- **Fresh folders**: a stage that computes writes into an empty folder; leftovers of an earlier attempt are moved to `<folder>_superseded_<UTC time>` (never read again, never deleted). gamble-cascade gets a new, empty intermediate folder per call, so it cannot fall back to intermediates of earlier runs.
+- **`FORCE=1`**: recomputes every stage even when a matching stamp exists.
+- SWAT+ (`R/swat_interface.R`) keeps its own reuse check (summary CSV present, downscaling not recomputed); it is covered through its folder, which carries the code state and input, and through the downscaling stamp.

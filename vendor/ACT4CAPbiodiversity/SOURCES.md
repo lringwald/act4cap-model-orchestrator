@@ -2,15 +2,15 @@
 
 Written 2026-12-22 for the ACT4CAP orchestrator from the files themselves, the package code and its README. **Unknown** means the package does not document it and nobody has confirmed it yet. It is not filled in from what is usual. The questions go to the package authors (maintainer in DESCRIPTION).
 
-All six files come from upstream https://github.com/sibyllerp/ACT4CAPbiodiversity at commit 3e0f793 and are byte-identical to it (see `.vendor_commit`), except `agmip_lc_class.rda`, which has one row added locally. The README says the method is adapted from Leclère et al. (2020), Nature, doi:10.1038/s41586-020-2705-y, and from https://github.com/iiasa/Biodiversity_Link. Which tables come from which source has not been checked.
+All six files come from upstream https://github.com/sibyllerp/ACT4CAPbiodiversity at commit 3e0f793 and are byte-identical to it (see `.vendor_commit`), except `agmip_lc_class.rda`, which has two rows added locally. The README says the method is adapted from Leclère et al. (2020), Nature, doi:10.1038/s41586-020-2705-y, and from https://github.com/iiasa/Biodiversity_Link. Which tables come from which source has not been checked.
 
 Fields per card: content (what the file holds), keys, units, source, version, licence, known issues and sha256 (of the file in `data/`).
 
 ## agmip_lc_class: crosswalk from AgMIP land classes to BII and cSAR classes
-- **Content:** 69 rows, columns `LU_class`, `LC`, `LC_bii`, `LC_csar`. It maps every AgMIP class (and the abandonment and restoration age classes the package creates) to a BII class and a cSAR class.
-- **Source:** package authors. Local change (8d366d6): the row `CRP|PRM|OTH → cropland_other / permanent_crops` was added here. That is a classification decision to be confirmed by the authors.
-- **Known issues:** the MAGNET classes `OLD|FOR`, `OLD_other`, `ONV_other`, `FOR_other`, `BUI_other` and `GRS_other` are missing, so the orchestrator stops for MAGNET. `ONV` and `OLD` map to BII `other` and to cSAR `primary` (factor 0).
-- **sha256:** bd1e1f6060598ec5d4a256f66bd0941fd47d6a37664951ac06ada96913adbbeb
+- **Content:** 70 rows, columns `LU_class`, `LC`, `LC_bii`, `LC_csar`. It maps every AgMIP class (and the abandonment and restoration age classes the package creates) to a BII class and a cSAR class.
+- **Source:** package authors. Local change (8d366d6): the row `CRP|PRM|OTH → cropland_other / permanent_crops` was added here. That is a classification decision to be confirmed by the authors. Local change (2026-12-22, user decision): `OLD|FOR → forest_managed / forest_managed`, MAGNET's pool of start-map managed forest beyond its own forest area, read as managed forest as in the downscaling.
+- **Known issues:** outside-model classes (`*_other`, e.g. MAGNET `GRS_other`) have no row on purpose: they are exogenous and the orchestrator leaves them out of biodiversity (decision 2026-12-22). `ONV` and `OLD` map to BII `other` and to cSAR `primary` (factor 0).
+- **sha256:** d53471c3e80ca48b57a5b3860c2117b2ae201ed78023c6b65a0cf63ec3b4edbb
 
 ## bii_coefs: BII coefficient per land class and ecosystem (forest `_f` / non-forest `_nf`)
 - **Content:** 21 rows, columns `LUclass`, `BII`, `weightSum` (all 1).

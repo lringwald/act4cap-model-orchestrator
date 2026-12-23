@@ -43,7 +43,11 @@ if (exists("register_source_file")) {
 cache_dir <- "data/intermediate"
 if (!dir.exists(cache_dir)) dir.create(cache_dir, recursive = TRUE)
 csv_tag <- tools::file_path_sans_ext(basename(csv_path))
-cache_file <- file.path(cache_dir, sprintf("agmip_dt_%s_%s.rds", tolower(paste(agmip_model_name, collapse = "_")), csv_tag))
+# The cache is keyed by the contents of the CSV and of this script, not by the file name alone: a CSV replaced under
+# the same name, or a change to the reading code below, must not be served from an older cache.
+cache_key <- substr(unname(tools::md5sum(csv_path)), 1, 12)
+code_key <- substr(unname(tools::md5sum(if (file.exists("pipelines/AGMIP/compile_agmip_csv_data.R")) "pipelines/AGMIP/compile_agmip_csv_data.R" else stop("compile_agmip_csv_data.R must run from the gamble-cascade root."))), 1, 8)
+cache_file <- file.path(cache_dir, sprintf("agmip_dt_%s_%s_%s_%s.rds", tolower(paste(agmip_model_name, collapse = "_")), csv_tag, cache_key, code_key))
 
 if (file.exists(cache_file)) {
   message(">>> [AgMIP] Loading cached model data from: ", basename(cache_file))
@@ -97,71 +101,86 @@ dt <- merge(dt, region_map[, .(agmip_code, country, Ns_reg, is_eu_scope)],
 # Ns_reg = ISO3C from agmip_region_mapping.csv (user decision 2026-11-30; it was overwritten with the
 # GLOB_country NAME here, which no longer matched the ISO3C-keyed start map and GAMBLE fits).
 #
-# BELGIUM + LUXEMBOURG (user decision 2026-12-11). CAPRI/IMAGE/MAGNET report them only as one region blx
-# and run on BLX (config.R region_recode: the Belgian and Luxembourg grid cells merged). GLOBIOM reports
-# bel + lux and keeps BEL and LUX (no recode).
-#   On BLX, per model x variable x item x scenario x year x unit: the blx row where it exists, otherwise
-#   bel + lux summed -- for ADDITIVE quantities only (stocks and per-time flows: no "/" or "%" in the unit,
-#   or a "/yr" / "/year" unit such as m3/yr); a ratio (t/ha, USD/t, m3/ha, %) without a blx row is taken
-#   from bel, which carries ~92% of the area, else lux.
-#   Without the recode, a blx row is the aggregate of country rows that bel and/or lux report for the same
-#   key, so it is dropped and the country rows are used. Checked on the 20260916 merge (GLOBIOM): forest
-#   areas and wood flows (m3/yr) equal bel + lux to 1e-6; fyld (m3/ha) is a ratio; emis/eco2 (MtCO2e)
-#   differ from bel + lux -- additive blx rows that differ are dropped with a warning naming them. A blx
-#   row with NO bel/lux counterpart cannot be placed on BEL/LUX and stops the run.
-.blx_codes <- c("bel", "lux", "blx")
+# MERGED REGIONS. Some models report a group of countries only as one aggregate region; those models run on the
+# merged region (config.R region_recode: the countries' grid cells merged), every other model keeps the countries.
+#   BLX = Belgium + Luxembourg (user decision 2026-12-11): CAPRI/IMAGE/MAGNET report only blx; GLOBIOM reports bel + lux.
+#   GCM = Greece + Cyprus + Malta (user decision 2026-12-22): MAGNET and IMAGE report only gcm; before, the gcm rows had no
+#         ISO3C in agmip_region_mapping.csv and were dropped, so the three countries got no targets and became
+#         exogenous *_other land (MAGNET 2026-12: 141,000 km2 of start map). GLOBIOM and CAPRI report grc, cyp, mlt.
+#   On a merged region, per model x variable x item x scenario x year x unit: the aggregate row where it exists,
+#   otherwise the countries summed -- for ADDITIVE quantities only (stocks and per-time flows: no "/" or "%" in the
+#   unit, or a "/yr" / "/year" unit such as m3/yr); a ratio (t/ha, USD/t, m3/ha, %) without an aggregate row is taken
+#   from the first country present in `parts` (bel ~92% of BLX; grc ~93% of GCM).
+#   Without the recode, an aggregate row duplicates country rows, so it is dropped and the country rows are used.
+#   BLX (checked on the 20260916 merge, GLOBIOM): forest areas and wood flows (m3/yr) equal bel + lux to 1e-6; fyld
+#   (m3/ha) is a ratio; emis/eco2 (MtCO2e) differ -- additive blx rows that differ are dropped with a warning naming
+#   them, and a blx row with NO bel/lux counterpart stops the run. GCM: gcm rows were dropped without notice before
+#   this change; they are now counted, and rows with no grc/cyp/mlt counterpart (CAPRI enteric CH4 in the 20260916
+#   merge, not used by the downscaling) are named in a warning instead of stopping the run.
+.merged_regions <- list(
+  BLX = list(code = "blx", parts = c("bel", "lux"), country = "Belgium-Luxembourg", stop_unmatched = TRUE),
+  GCM = list(code = "gcm", parts = c("grc", "cyp", "mlt"), country = "Greece-Cyprus-Malta", stop_unmatched = FALSE))
 .is_additive_unit <- function(u) !grepl("/|%", u) | grepl("/(yr|year)$", tolower(trimws(u)))
-if (is.null(current_model_cfg$region_recode) && any(dt$region == "blx")) {
-  .key <- setdiff(names(dt), c("region", "country", "Ns_reg", "is_eu_scope", "value"))
-  .bx  <- dt[region == "blx", c(.key, "value"), with = FALSE]
-  .bl  <- dt[region %in% c("bel", "lux"), .(sum_bl = sum(value, na.rm = TRUE)), by = .key]
-  .cmp <- merge(.bx, .bl, by = .key, all.x = TRUE)
-  if (anyNA(.cmp$sum_bl)) {
-    .bad <- .cmp[is.na(sum_bl)]
-    stop(sprintf(paste0("[AgMIP] %s reports %d blx row(s) with no bel/lux row for the same key (variables: %s). ",
-                        "This model keeps BEL and LUX separate (no region_recode in config.R), so they cannot be placed."),
-                 toupper(agmip_model_name), nrow(.bad), paste(sort(unique(.bad$variable)), collapse = ", ")),
-         call. = FALSE)
+.recoded_to <- unique(unname(current_model_cfg$region_recode))
+for (.mr_name in names(.merged_regions)) {
+  .mr <- .merged_regions[[.mr_name]]; .codes <- c(.mr$parts, .mr$code)
+  if (!(.mr_name %in% .recoded_to) && any(dt$region == .mr$code)) {
+    .key <- setdiff(names(dt), c("region", "country", "Ns_reg", "is_eu_scope", "value"))
+    .bx  <- dt[region == .mr$code, c(.key, "value"), with = FALSE]
+    .bl  <- dt[region %in% .mr$parts, .(sum_bl = sum(value, na.rm = TRUE)), by = .key]
+    .cmp <- merge(.bx, .bl, by = .key, all.x = TRUE)
+    if (anyNA(.cmp$sum_bl)) {
+      .bad <- .cmp[is.na(sum_bl)]
+      .msg <- sprintf(paste0("[AgMIP] %s reports %d %s row(s) with no %s row for the same key (variables: %s). ",
+                             "This model keeps %s separate (no %s in region_recode, config.R), so they cannot be placed."),
+                      toupper(agmip_model_name), nrow(.bad), .mr$code, paste(.mr$parts, collapse = "/"),
+                      paste(sort(unique(.bad$variable)), collapse = ", "), paste(toupper(.mr$parts), collapse = ", "), .mr_name)
+      if (.mr$stop_unmatched) stop(.msg, call. = FALSE)
+      warning(paste0(.msg, " Dropped."), call. = FALSE)
+    }
+    .cmp[, differs := !is.na(sum_bl) & .is_additive_unit(unit) & abs(value - sum_bl) > 1e-6 * pmax(1, abs(value))]
+    if (any(.cmp$differs)) {
+      warning(sprintf(paste0("[AgMIP] %s: %d additive %s row(s) differ from %s (variables: %s); ",
+                             "dropped, the country rows are used."),
+                      toupper(agmip_model_name), sum(.cmp$differs), .mr$code, paste(.mr$parts, collapse = " + "),
+                      paste(sort(unique(.cmp[differs == TRUE, variable])), collapse = ", ")), call. = FALSE)
+    }
+    message(sprintf(paste0(">>> [AgMIP] %s kept separate: %d %s row(s) dropped (%d additive equal to the countries, ",
+                           "%d ratio, %d differing, %d without country rows -- see warnings)."),
+                    paste(toupper(.mr$parts), collapse = "/"), nrow(.cmp), .mr$code,
+                    .cmp[!is.na(sum_bl) & .is_additive_unit(unit) & !differs, .N], .cmp[!is.na(sum_bl) & !.is_additive_unit(unit), .N],
+                    sum(.cmp$differs), .cmp[is.na(sum_bl), .N]))
+    dt <- dt[region != .mr$code]
+    rm(.key, .bx, .bl, .cmp)
   }
-  .cmp[, differs := .is_additive_unit(unit) & abs(value - sum_bl) > 1e-6 * pmax(1, abs(value))]
-  if (any(.cmp$differs)) {
-    warning(sprintf(paste0("[AgMIP] %s: %d additive blx row(s) differ from bel + lux (variables: %s); ",
-                           "dropped, the bel/lux rows are used."),
-                    toupper(agmip_model_name), sum(.cmp$differs),
-                    paste(sort(unique(.cmp[differs == TRUE, variable])), collapse = ", ")), call. = FALSE)
+  if ((.mr_name %in% .recoded_to) && any(dt$region %in% .codes)) {
+    .bl  <- dt[region %in% .codes]
+    .key <- setdiff(names(.bl), c("region", "country", "Ns_reg", "is_eu_scope", "value"))
+    .has <- unique(.bl[region == .mr$code, .key, with = FALSE])
+    .sub <- .bl[region %in% .mr$parts][!.has, on = .key]                # keys with no aggregate row
+    # Some raw files repeat a key with DIFFERENT values (GLOBIOM 'area': two area concepts under one code, in
+    # every region). Keep that structure: pair the k-th repeat of one country with the k-th of the others, as every
+    # other country keeps its repeats as separate rows.
+    .sub[, .dup := seq_len(.N), by = c(.key, "region")]
+    .sub[, .additive := .is_additive_unit(unit)]
+    .add <- .sub[.additive == TRUE, .(value = sum(value, na.rm = TRUE), n_parts = uniqueN(region)), by = c(.key, ".dup")]
+    .rat <- .sub[.additive == FALSE][order(match(region, .mr$parts))][, .SD[region == region[1]], by = .key][
+      , c(.key, ".dup", "value"), with = FALSE]                         # first country of `parts` present
+    .add[, .dup := NULL]; .rat[, .dup := NULL]
+    if (nrow(.add) && any(.add$n_parts < length(.mr$parts)))
+      message(">>> [AgMIP] ", .mr_name, ": ", uniqueN(.add[n_parts < length(.mr$parts), paste(model, variable)]),
+              " model x variable(s) report only some of ", paste(.mr$parts, collapse = "/"),
+              " (e.g. CLUMondo: bel only) -- ", .mr_name, " holds those parts alone.")
+    .add[, n_parts := NULL]
+    .new <- rbindlist(list(.bl[region == .mr$code, c(.key, "value"), with = FALSE], .add, .rat), use.names = TRUE)
+    .new[, `:=`(region = .mr$code, country = .mr$country, Ns_reg = .mr_name, is_eu_scope = TRUE)]
+    dt <- rbindlist(list(dt[!region %in% .codes], .new), use.names = TRUE, fill = TRUE)
+    message(sprintf(">>> [AgMIP] %s: %d %s rows kept, %d built from %s, %d ratio rows from the first country present.",
+                    .mr_name, .bl[region == .mr$code, .N], .mr$code, nrow(.add), paste(.mr$parts, collapse = " + "), nrow(.rat)))
+    rm(.bl, .key, .has, .sub, .add, .rat, .new)
   }
-  message(sprintf(paste0(">>> [AgMIP] BEL/LUX kept separate: %d blx row(s) dropped (%d additive equal to bel + lux, ",
-                         "%d ratio, %d differing -- see warning)."),
-                  nrow(.cmp), .cmp[.is_additive_unit(unit) & !differs, .N], .cmp[!.is_additive_unit(unit), .N],
-                  sum(.cmp$differs)))
-  dt <- dt[region != "blx"]
-  rm(.key, .bx, .bl, .cmp)
 }
-if (!is.null(current_model_cfg$region_recode) && any(dt$region %in% .blx_codes)) {
-  .bl  <- dt[region %in% .blx_codes]
-  .key <- setdiff(names(.bl), c("region", "country", "Ns_reg", "is_eu_scope", "value"))
-  .has <- unique(.bl[region == "blx", .key, with = FALSE])
-  .sub <- .bl[region %in% c("bel", "lux")][!.has, on = .key]            # keys with no blx row
-  # Some raw files repeat a key with DIFFERENT values (GLOBIOM 'area': two area concepts under one code, in
-  # every region). Keep that structure: pair the k-th repeat of bel with the k-th of lux, as every other
-  # country keeps its repeats as separate rows.
-  .sub[, .dup := seq_len(.N), by = c(.key, "region")]
-  .sub[, .additive := .is_additive_unit(unit)]
-  .add <- .sub[.additive == TRUE, .(value = sum(value, na.rm = TRUE), n_parts = uniqueN(region)), by = c(.key, ".dup")]
-  .rat <- .sub[.additive == FALSE][order(region != "bel")][, .SD[region == region[1]], by = .key][
-    , c(.key, ".dup", "value"), with = FALSE]                           # bel where present, else lux
-  .add[, .dup := NULL]; .rat[, .dup := NULL]
-  if (nrow(.add) && any(.add$n_parts < 2))
-    message(">>> [AgMIP] BLX: ", uniqueN(.add[n_parts < 2, paste(model, variable)]),
-            " model x variable(s) report only one of bel/lux (e.g. CLUMondo: bel only) -- BLX holds that part alone.")
-  .add[, n_parts := NULL]
-  .new <- rbindlist(list(.bl[region == "blx", c(.key, "value"), with = FALSE], .add, .rat), use.names = TRUE)
-  .new[, `:=`(region = "blx", country = "Belgium-Luxembourg", Ns_reg = "BLX", is_eu_scope = TRUE)]
-  dt <- rbindlist(list(dt[!region %in% .blx_codes], .new), use.names = TRUE, fill = TRUE)
-  message(sprintf(">>> [AgMIP] BLX: %d blx rows kept, %d built from bel + lux, %d ratio rows from bel (else lux).",
-                  .bl[region == "blx", .N], nrow(.add), nrow(.rat)))
-  rm(.bl, .key, .has, .sub, .add, .rat, .new)
-}
+rm(.mr_name, .mr, .codes, .recoded_to)
 
 # Filter to EU-scope regions only
 n_before <- nrow(dt)

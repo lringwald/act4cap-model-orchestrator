@@ -10,6 +10,7 @@ suppressPackageStartupMessages({
 })
 
 # Load helper interfaces
+source('R/run_identity.R')
 source('R/version_labels.R')
 source('R/cascade_interface.R')
 source('R/swat_interface.R')
@@ -270,7 +271,15 @@ job_grid <- do.call(rbind, job_grid_rows)
 rownames(job_grid) <- NULL
 scenarios_to_run <- unique(job_grid$scenario)
 
+# Run identity: the code state of this repository and the sha256 of each model's macro input. Both name every run
+# folder and go into every stage stamp, so no stage can take over results of other code or another input.
+code_state <- act4cap_code_state('.')
+input_sha_by_model <- vapply(models_to_run, function(m)
+  resolve_macro_model_vintage(active_input_file, model = m, input_dir = INPUT_DIR, gamble_dir = gamble_dir_resolved)$sha256, character(1))
+set_act4cap_run_identity(code_state$state, input_sha_by_model)
+
 cli_h1('Act4Cap Integrated Modelling Orchestrator')
+cli_alert_info('Code State:        {code_state$state} [{code_state$source}; commit {code_state$commit}{if (isTRUE(code_state$dirty)) ", with uncommitted changes" else ""}]')
 cli_alert_info('Task:              {toupper(TASK)}')
 cli_alert_info('Macro Model(s):    {paste(toupper(models_to_run), collapse=", ")}')
 cli_alert_info('Macro Input File:  {vintage_preview$name} [{vintage_preview$source}]')
@@ -283,7 +292,7 @@ cli_alert_info('Grid Resolution:   {RESOLUTION}')
 cli_alert_info('Version Date:      {fifelse(nzchar(RUN_DATE) && RUN_DATE != "today", RUN_DATE, paste0(format(Sys.Date(), "%Y%m%d"), " (today)"))}')
 if (nzchar(VERSION_TAG) && VERSION_TAG != "auto" && VERSION_TAG != "none") cli_alert_info('Custom Version Tag: {VERSION_TAG}')
 cli_alert_info('Execution Mode:    {fifelse(TRIAL, "TRIAL (Fast verification slice)", "FULL (Production run)")}')
-cli_alert_info('Force Re-run:      {fifelse(FORCE, "YES (Recomputing & overwriting)", "NO (Auto-resolving & reusing existing step outputs)")}')
+cli_alert_info('Force Re-run:      {fifelse(FORCE, "YES (Recomputing & overwriting)", "NO (reusing earlier outputs only with an identical stamp: code state, input sha256, settings)")}')
 cli_alert_info('Allocated Cores:   {NCORES}')
 cli_alert_info('Agent Rules:       agent-rules-hub, pinned at {fifelse(is.na(pinned_rules_hub(".")), "unknown", pinned_rules_hub("."))} (checked, not updated, at run time)')
 
@@ -352,6 +361,10 @@ run_act4cap_pipeline_job <- function(m, sc, cores = 1L) {
     if (is.null(downscale_res$lu_file) || !file.exists(downscale_res$lu_file)) {
       stop(sprintf("TASK=%s requires existing downscaled outputs for %s (%s), but none were found in %s.", TASK, toupper(m), sc, out_path))
     }
+    # Taken over only with an identical stamp: same code state, same input sha256, same settings
+    check_downscale_stamp(downscale_res$lu_file, expected_downscale_stamp(m, sc, job_vintage, gamble_dir_resolved, YEARS)$stamp)
+    downscale_res$input_vintage <- job_vintage
+    downscale_res$cached <- TRUE
   }
   
   # Resolve the exact macro input file vintage used for model m

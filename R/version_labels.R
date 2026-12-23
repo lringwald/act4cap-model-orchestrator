@@ -11,7 +11,8 @@
 #   - In-memory State / Metadata Bundles: .rds
 #
 # Unified Hierarchical Output Architecture:
-#   outputs/<macro_output_stem>/<model>/<model>_<scenario>_<res>_<date>[_<tag>][_TRIAL]/
+#   outputs/<macro_output_stem>/<model>/<model>_<scenario>_<res>_<date>[_<tag>][_TRIAL]_c<code state>_i<input sha256>/
+#   (the last part, from R/run_identity.R, names the code state and macro input of the run; set by R/orchestrator.R)
 #     ├── water_quality/   (regional summary .csv, 10km cells .parquet, composite .rds, rasters/)
 #     ├── biodiversity/    (BII/cSAR summaries .csv, 10km cells .parquet, composite .rds, rasters/)
 #     ├── synthesis/       (unified multi-pillar summary .csv, manifest.json)
@@ -19,6 +20,8 @@
 #
 #   outputs/synthesis/     (central index containing all scenario syntheses .csv)
 # =============================================================================
+
+if (!exists('act4cap_code_state', mode = 'function') && file.exists('R/run_identity.R')) source('R/run_identity.R')
 
 suppressPackageStartupMessages({
   library(tools)
@@ -161,8 +164,10 @@ construct_run_folder_name <- function(model,
   }
 
   trial_str <- if (is_trial) "TRIAL" else NULL
+  # Code state and macro-input sha256 of the run (R/run_identity.R): outputs of other code or inputs get another folder
+  id_str <- if (exists("act4cap_run_identity_label", mode = "function")) act4cap_run_identity_label(model) else NULL
 
-  parts <- c(m_str, sc_str, res_clean, date_str, ctag_str, trial_str)
+  parts <- c(m_str, sc_str, res_clean, date_str, ctag_str, trial_str, id_str)
   parts <- parts[nzchar(parts)]
   paste(parts, collapse = "_")
 }

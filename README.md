@@ -23,7 +23,7 @@ The routine is fully configured by `config.json` adhering to `docs/routine_confi
 | `RESOLUTION` | enum | `10km` | `10km` (standard EEA EPSG:3035) or `1km` |
 | `NCORES` | string | `4` | Parallel CPU cores |
 | `TRIAL` | enum | `0` | Set to `1` for fast verification trial run (~1-minute plumbing proof) |
-| `FORCE` | enum | `0` | Set to `1` to overwrite completed stages |
+| `FORCE` | enum | `0` | `1` recomputes every stage; at `0` earlier outputs are reused only with an identical stamp (code state + macro input sha256 + settings; see docs/architecture.md) |
 | `WORK_DIR` | string | `/mnt/wdrv/act4cap` | Cluster FUSE mount path |
 | `OUTPUT_DIR` | string | `outputs` | Output folder relative to WORK_DIR |
 | `CASCADING_GAMBLE_DIR` | string | `/app/gamble-cascade` | Path to Cascade Interface downscaling suite (spatial mediator) |

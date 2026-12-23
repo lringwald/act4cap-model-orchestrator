@@ -140,7 +140,7 @@
       "FORCE": {
         "type": "string",
         "title": "Force Re-run Existing Outputs",
-        "description": "Force Re-run Existing Outputs -- Set to 1 to force re-computation and overwrite existing outputs on the drive. Left at 0 to resume from completed stages.",
+        "description": "Force Re-run Existing Outputs -- Set to 1 to recompute every stage. At 0 a stage reuses earlier outputs only when their stamp matches this run exactly (repository code state, macro input sha256, settings); outputs without a matching stamp stop the run or are moved aside, never reused.",
         "default": "0",
         "enum": [
           "0",

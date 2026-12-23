@@ -23,6 +23,12 @@ RUN Rscript /app/init.R
 
 COPY . /app
 
+# Code state of the repository (tools/code_state.py), computed before anything else writes into /app. Every stage stamp
+# carries it (R/run_identity.R): outputs are reused only by a run of the identical code. .build_id is its short form.
+RUN python3 /app/tools/code_state.py /app > /app/.code_state.json \
+ && python3 -c "import json;print(json.load(open('/app/.code_state.json'))['state'][:12])" > /app/.build_id \
+ && cat /app/.code_state.json
+
 # Verify and install ACT4CAPbiodiversity package from vendored source
 RUN if [ -d "/app/vendor/ACT4CAPbiodiversity" ]; then \
       R CMD INSTALL /app/vendor/ACT4CAPbiodiversity; \
@@ -52,12 +58,11 @@ RUN if [ ! -f "/app/vendor/act4cap-swatplus/0_run_pipeline.py" ]; then \
  && wine64 --version
 
 # Ensure executable permissions for unprivileged cluster runner
-RUN chmod +x /app/entrypoint.sh /app/tools/build_id.sh /app/tools/gen_config.R \
+RUN chmod +x /app/entrypoint.sh /app/tools/gen_config.R \
  && chmod -R a+rwX /app
 
-# Compute build fingerprint
-RUN sh /app/tools/build_id.sh /app > /app/.build_id && chmod a+r /app/.build_id \
- && echo "Act4Cap build id: $(cat /app/.build_id)"
+# Build fingerprint: the first 12 characters of the code state (written after COPY above)
+RUN chmod a+r /app/.build_id /app/.code_state.json && echo "Act4Cap build id: $(cat /app/.build_id)"
 
 # Setup entrypoint shim on system PATH
 RUN printf '#!/bin/sh\nexec /app/entrypoint.sh "$@"\n' > /usr/local/bin/entrypoint.sh \

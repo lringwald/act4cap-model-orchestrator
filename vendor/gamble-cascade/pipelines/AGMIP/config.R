@@ -6,6 +6,9 @@ suppressPackageStartupMessages(library(data.table))
 # (CAPRI, MAGNET, IMAGE) run on BLX, i.e. the Belgian and Luxembourg grid cells merged; every other model
 # (GLOBIOM: bel + lux) keeps BEL and LUX as separate regions.
 .agmip_on_blx <- .agmip_run_model %in% c("capri", "magnet", "image")
+# Greece + Cyprus + Malta (user decision 2026-12-22): MAGNET and IMAGE report the three only as one region "gcm" and run
+# on GCM, the three countries' grid cells merged; GLOBIOM and CAPRI report grc, cyp and mlt and keep them.
+.agmip_on_gcm <- .agmip_run_model %in% c("magnet", "image")
 # MNL prior source (AGMIP_PRIOR_SOURCE): "none" downscales without MNL priors; "gamble_predictor" applies the GAMBLE
 # prediction object agmip-d77d3f4 inside the solver (scripts/gamble_core/gamble_predictor_integration.R), with the
 # SSP2 socio covariates of every period (user decisions 2026-12-14)
@@ -67,11 +70,13 @@ current_model_cfg <- list(
   # =========================================================================
   # Regions are ISO3C (user decision 2026-11-30). Belgium + Luxembourg are ONE region BLX only for the
   # models that report them as blx (.agmip_on_blx above); GLOBIOM keeps BEL and LUX (decision 2026-12-11).
+  # Greece + Cyprus + Malta are ONE region GCM for the models that report them as gcm (.agmip_on_gcm, 2026-12-22).
   # region_recode is applied to the grid's spatial_key column before any filtering (core_orchestrator.R);
   # NULL = no recode.
   spatial_key      = "ISO3C",
   country_col      = "ISO3C",
-  region_recode    = if (.agmip_on_blx) c(BEL = "BLX", LUX = "BLX") else NULL,
+  region_recode    = if (.agmip_on_blx || .agmip_on_gcm) c(if (.agmip_on_blx) c(BEL = "BLX", LUX = "BLX"),
+                                                         if (.agmip_on_gcm) c(GRC = "GCM", CYP = "GCM", MLT = "GCM")) else NULL,
   lu_class_col     = "lu_class",
   area_col         = "area_km2",
   region_col       = "Ns_reg",
@@ -109,9 +114,10 @@ current_model_cfg <- list(
   } else NULL,
   country_filter    = NULL,
   default_countries = c(
-    if (.agmip_on_blx) "BLX" else c("BEL", "LUX"), "AUT", "BGR", "HRV", "CYP", "CZE", "DNK",
-    "EST", "FIN", "FRA", "DEU", "GRC", "HUN", "IRL",
-    "ITA", "LVA", "LTU", "MLT", "NLD", "POL",
+    if (.agmip_on_blx) "BLX" else c("BEL", "LUX"), if (.agmip_on_gcm) "GCM" else c("GRC", "CYP", "MLT"),
+    "AUT", "BGR", "HRV", "CZE", "DNK",
+    "EST", "FIN", "FRA", "DEU", "HUN", "IRL",
+    "ITA", "LVA", "LTU", "NLD", "POL",
     "PRT", "ROU", "SVK", "SVN", "ESP", "SWE", "GBR"
   ),
 

@@ -21,7 +21,7 @@ flowchart TD
 
     subgraph S2 ["Stage 2: Spatial Mediation & Downscaling (Cascade Interface)"]
         V1 --> DS1["run_act4cap_cascade_downscaling()\nR/cascade_interface.R"]
-        PRE["03_outputs/downscaling/ & 01_interimmodel/\n(Scenario-matched existing downscaling outputs)"] -.->|Strict scenario match reuse| DS1
+        PRE["Earlier downscaling outputs\n(act4cap_downscale_stamp.json)"] -.->|Reused only with an identical stamp:\ncode state + input sha256 + settings| DS1
         ENG["vendor/gamble-cascade / /app/gamble-cascade\n(Multi-tier Constrained Downscaling Solver)"] --> DS1
         DS1 --> DPARQ["gamble-cascade/DS_ACT4CAP_AgMIP_<tag>_lu_<scenario>.parquet\nDS_ACT4CAP_AgMIP_<tag>_luc_<scenario>.parquet\n(EEA EPSG:3035 Master Grid, Atomic Parquet)"]
     end
@@ -148,7 +148,9 @@ flowchart TD
   - Output years are the start state (the from-side of the first transitions, which the package puts 10 years earlier and which must be a period of the run) and every transition year; periods must be 10 years apart.
   - Land area per region and year is conserved through the abandonment step and equals the run's land-use map in the start year; otherwise the run stops.
   - Area without a BII value (no SimU forest share) or without a cSAR value (outside the ecoregion map, or ecoregions without factors) is written per region and year to `biodiversity_link_coverage_<tag>.csv`; above `BIO_MAX_UNCOVERED_SHARE` (default 0.02, over all regions, any period) the run stops. A land class without a BII or cSAR coefficient stops the run.
-  - Earlier outputs are reused only when their recorded package fingerprint equals the current one.
+  - Earlier outputs are reused only when their stamp equals this run's: orchestrator code state, macro input sha256, the sha256 of the downscaling stamp read, package fingerprint, `BIO_MAX_UNCOVERED_SHARE` and trial flag. The downscaling read must be stamped by the same code state; otherwise the run stops. A folder that is recomputed is emptied first (leftovers moved to `_superseded_<time>`).
+  - Outside-model land (classes ending in `_other`: zones the macro model gives no target, kept unchanged by the downscaling, e.g. MAGNET GBR) is exogenous: it gets no biodiversity class, is left out before ACT4CAPbiodiversity and is reported per region and year as `outside_model_km2` in the coverage table and the manifest (decision 2026-12-22). A class change into or out of it stops the run.
+  - MAGNET `OLD|FOR` (start-map managed forest beyond MAGNET's own forest) is scored as managed forest (crosswalk row added 2026-12-22).
 * **Output Artifacts**:
   - Regional BII Summary: `biodiversity/biodiversity_link_bii_summary_<tag>.csv`
   - Regional cSAR Summary: `biodiversity/biodiversity_link_csar_summary_<tag>.csv`
