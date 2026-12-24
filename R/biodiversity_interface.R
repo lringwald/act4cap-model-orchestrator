@@ -86,6 +86,30 @@ bio_output_years <- function(transition_years, run_periods) {
 # reported per region and year. It must never change class; a transition from or into it stops the run.
 # What a biodiversity result depends on. The downscaling it reads must carry a stamp (R/cascade_interface.R) made by
 # the same code state; its stamp file enters byte for byte, so a recomputed downscaling never meets old results.
+# Downscaling units -> 10 km cell ids. With the GAMBLE prior (2026-12-24) gamble-cascade's units are 10 km cells split
+# by country and written '<cell>_<ISO3>' (e.g. 100538_AUT); without it they are plain cell ids. Biodiversity works per
+# cell and region: the suffix is dropped and the parts of one cell in one region are added up (a merged region such as
+# CAPRI's BLX holds BEL and LUX parts of the same cell). Ids in another form, or a country suffix found in more than one
+# region, stop. Numeric ids pass unchanged.
+bio_cell_ids <- function(dt, file) {
+  dt <- as.data.table(dt)
+  if (is.numeric(dt$ns)) return(dt)
+  ns <- as.character(dt$ns)
+  bad <- !grepl('^[0-9]+(_[A-Z]{3})?$', ns)
+  if (any(bad)) stop(sprintf("%s: %d cell id(s) are neither '<cell>' nor '<cell>_<ISO3>', e.g. %s.", basename(file), sum(bad),
+                             paste(utils::head(unique(ns[bad]), 3), collapse = ', ')), call. = FALSE)
+  has_suf <- grepl('_', ns, fixed = TRUE)
+  if (any(has_suf)) {
+    m <- unique(data.table(suf = sub('^[0-9]+_', '', ns[has_suf]), Ns_reg = dt$Ns_reg[has_suf]))
+    multi <- m[, .(regions = paste(sort(Ns_reg), collapse = '/'), n = .N), by = suf][n > 1]
+    if (nrow(multi)) stop(sprintf('%s: country suffix(es) found in more than one region: %s.', basename(file),
+                                  paste(multi$suf, multi$regions, collapse = '; ')), call. = FALSE)
+  }
+  dt[, ns := as.integer(sub('_[A-Z]{3}$', '', ns))]
+  keys <- setdiff(names(dt), c('value', 'rebalancing_applied', 'downscaling_area_flag'))
+  dt[, .(value = sum(value)), by = keys]
+}
+
 bio_stage_stamp <- function(model, scenario, downscale_outputs, pkg_fp, max_uncovered_share, trial) {
   lu <- downscale_outputs$lu_file
   sp <- if (!is.null(lu) && nzchar(lu)) file.path(dirname(lu), 'act4cap_downscale_stamp.json') else NA_character_
@@ -353,6 +377,7 @@ run_act4cap_biodiversity_postprocess <- function(model,
       basename(luc_file), paste(missing_luc_cols, collapse = ', ')
     ), call. = FALSE)
   }
+  luc_dt <- bio_cell_ids(luc_dt, luc_file)
   ns_int <- suppressWarnings(as.integer(luc_dt$ns))
   yr_int <- suppressWarnings(as.integer(luc_dt$year))
   val_num <- suppressWarnings(as.numeric(luc_dt$value))
@@ -429,7 +454,8 @@ run_act4cap_biodiversity_postprocess <- function(model,
   start_year <- min(luc_dt$year) - 10L
   luc_tot <- rbind(luc_tot, luc_dt[year == min(year), .(Ns_reg, year = start_year, luc_km2 = value)][, .(luc_km2 = sum(luc_km2)), by = .(Ns_reg, year)])
   if (!is.null(downscale_outputs$lu_file) && grepl('\\.parquet$', downscale_outputs$lu_file, ignore.case = TRUE)) {
-    lu_start <- as.data.table(arrow::read_parquet(downscale_outputs$lu_file, col_select = c('Ns_reg', 'year', 'ns', 'lu', 'value')))[
+    lu_start <- bio_cell_ids(as.data.table(arrow::read_parquet(downscale_outputs$lu_file, col_select = c('Ns_reg', 'year', 'ns', 'lu', 'value'))),
+                             downscale_outputs$lu_file)[
       year == start_year & ns %in% unique(luc_dt$ns) & !grepl('_other$', lu), .(lu_km2 = sum(value)), by = Ns_reg]
     luc_tot <- merge(luc_tot, lu_start[, .(Ns_reg, year = start_year, lu_km2)], by = c('Ns_reg', 'year'), all.x = TRUE)
   }

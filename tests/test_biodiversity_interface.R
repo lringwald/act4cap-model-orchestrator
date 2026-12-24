@@ -64,4 +64,19 @@ check(grepl("missing in the vendored package", err(bio_pkg_fingerprint(tmp))), "
 check(file.exists("vendor/ACT4CAPbiodiversity/.vendor_commit"), "vendor/ACT4CAPbiodiversity/.vendor_commit exists")
 check(any(grepl("^upstream_commit: [0-9a-f]{40}", readLines("vendor/ACT4CAPbiodiversity/.vendor_commit"))),
       ".vendor_commit names a full upstream commit")
+# 5. Cell ids of the downscaling units: '<cell>_<ISO3>' (runs with the GAMBLE prior) -> cell id per region
+err_msg <- function(expr) tryCatch({ force(expr); NA_character_ }, error = function(e) conditionMessage(e))
+u <- data.table(Ns_reg = c("AUT", "AUT", "BLX", "BLX", "BLX"), year = 2030L, lu = "GRS",
+                ns = c("100538_AUT", "100539_AUT", "89790_BEL", "89790_LUX", "89791_BEL"), value = c(1, 2, 0.4, 0.6, 3),
+                downscaling_area_flag = 0L)
+r <- bio_cell_ids(u, "x.parquet")
+check(is.integer(r$ns) && identical(sort(r$ns), c(89790L, 89791L, 100538L, 100539L)), "suffixes are dropped to integer cell ids")
+check(isTRUE(all.equal(r[Ns_reg == "BLX" & ns == 89790L, value], 1)), "parts of one cell in one region are added up (BLX: BEL + LUX)")
+check(isTRUE(all.equal(sum(r$value), sum(u$value))), "the total area is kept")
+num <- data.table(Ns_reg = "AUT", year = 2030L, lu = "GRS", ns = 100538L, value = 1)
+check(identical(bio_cell_ids(num, "x.parquet"), num), "numeric cell ids pass unchanged")
+check(grepl("neither", err_msg(bio_cell_ids(data.table(Ns_reg = "AUT", ns = "100538-AUT", value = 1), "x.parquet"))), "ids in another form stop")
+check(grepl("more than one region", err_msg(bio_cell_ids(data.table(Ns_reg = c("AUT", "DEU"), ns = c("1_AUT", "2_AUT"), value = 1), "x.parquet"))),
+      "a country suffix in two regions stops")
+
 cat(sprintf("All %d checks passed (synthetic fixtures).\n", n_ok))
