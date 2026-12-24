@@ -912,9 +912,30 @@ outside_model_primary <- function(classes, primary_rules = NULL) {
   prim
 }
 
+# Whether each class is endogenous: it is one of the `endogenous` classes, or lies on the
+# same branch of the class hierarchy as one of them. Class paths use "|" (AgMIP legend:
+# "CRP" > "CRP|ARA" > "CRP|ARA|WHT"), so an ancestor of an endogenous class (the start
+# map's "CRP|ARA" when the model reports "CRP|ARA|WHT") and a descendant of one (the
+# start map's "OLD|FOR" when the model reports "OLD") are endogenous too: the model
+# determines that land, only at another level of detail. Class names without "|" match
+# exactly, as before.
+outside_model_is_endogenous <- function(classes, endogenous, sep = "|") {
+  endogenous <- unique(as.character(endogenous[!is.na(endogenous) & nzchar(endogenous)]))
+  u <- unique(as.character(classes))
+  on_branch <- vapply(u, function(cl) {
+    if (is.na(cl) || !nzchar(cl)) return(FALSE)
+    cl %in% endogenous ||
+      any(startsWith(endogenous, paste0(cl, sep))) ||   # ancestor of an endogenous class
+      any(startsWith(cl, paste0(endogenous, sep)))      # descendant of an endogenous class
+  }, logical(1), USE.NAMES = FALSE)
+  on_branch[match(as.character(classes), u)]
+}
+
 # Relabel the endogenous classes of the selected rows to `<primary><suffix>`.
 #   rows        logical vector (or row indices) of the land outside the model
-#   endogenous  class names the model determines (e.g. classes in its targets), or
+#   endogenous  class names the model determines (e.g. classes in its targets; their
+#               ancestors and descendants in the "|" class hierarchy count too, see
+#               outside_model_is_endogenous()), or
 #   endogenous_pattern  a regex for them; if both are NULL every class is treated
 #               as endogenous. Exogenous classes (water, urban, ...) are left alone.
 #   clear_cols  sub-class columns to blank on the selected rows (e.g. management)
@@ -925,7 +946,7 @@ relabel_outside_model <- function(dt, class_col, rows, endogenous = NULL, endoge
   rows[is.na(rows)] <- FALSE
   if (!any(rows)) return(invisible(dt))
   cls <- as.character(dt[[class_col]])
-  endo <- if (!is.null(endogenous)) cls %in% endogenous else if (!is.null(endogenous_pattern)) grepl(endogenous_pattern, cls) else rep(TRUE, length(cls))
+  endo <- if (!is.null(endogenous)) outside_model_is_endogenous(cls, endogenous) else if (!is.null(endogenous_pattern)) grepl(endogenous_pattern, cls) else rep(TRUE, length(cls))
   hit <- which(rows & endo & !is.na(cls) & nzchar(cls) & !endsWith(cls, suffix))
   if (length(hit)) set(dt, i = hit, j = class_col, value = paste0(outside_model_primary(cls[hit], primary_rules), suffix))
   for (cc in intersect(clear_cols, names(dt))) set(dt, i = which(rows), j = cc, value = "")
@@ -948,11 +969,41 @@ keep_outside_model_zones <- function(start_rows, coverage, class_col, endogenous
   handling <- match.arg(handling)
   rows <- copy(start_rows)
   if (!nrow(rows)) return(rows)
-  no_target <- coverage[is.na(tg_area), Ns_reg]
-  skipped   <- coverage[status != "harmonized" & !is.na(tg_area), Ns_reg]
-  sel <- rows$Ns_reg %in% no_target | (handling == "other" & rows$Ns_reg %in% skipped)
+  sel <- rows$Ns_reg %in% outside_model_zone_ids(coverage, handling)
   relabel_outside_model(rows, class_col, sel, endogenous = endogenous, primary_rules = primary_rules, label = label)
   rows[]
+}
+
+# Zones outside the model: zones without targets, plus zones below the coverage screen
+# when handling == "other". One definition for relabelling, recording and checking.
+outside_model_zone_ids <- function(coverage, handling = c("keep", "other")) {
+  handling <- match.arg(handling)
+  unique(coverage[is.na(tg_area) | (handling == "other" & status != "harmonized"), Ns_reg])
+}
+
+# A zone is either in the model or outside it: after relabelling, every class left in an
+# outside-model zone must end in `suffix`, except classes named in `exogenous` (classes
+# no model determines, kept as they are). Stops and names the zones and classes
+# otherwise, so land the model never sees cannot pass on as model land.
+check_outside_model_zones <- function(rows, coverage, class_col, handling = c("keep", "other"),
+                                      exogenous = character(0), suffix = "_other",
+                                      area_col = "area_km2", label = "") {
+  handling <- match.arg(handling)
+  zones <- outside_model_zone_ids(coverage, handling)
+  if (!length(zones) || !nrow(rows)) return(invisible(TRUE))
+  cls <- as.character(rows[[class_col]])
+  bad <- rows$Ns_reg %in% zones & !is.na(cls) & nzchar(cls) & !endsWith(cls, suffix) & !cls %in% exogenous
+  if (any(bad)) {
+    area <- if (area_col %in% names(rows)) rows[[area_col]][bad] else rep(NA_real_, sum(bad))
+    left <- data.table(Ns_reg = rows$Ns_reg[bad], cls = cls[bad], area = area)[
+      , .(area = sum(area, na.rm = TRUE)), by = .(Ns_reg, cls)][order(-area)]
+    stop(sprintf("Outside-model zone(s) %s still hold land in model class(es) after relabelling to *%s%s: %s. Every class of a zone outside the model must be exogenous; extend the endogenous classes or the relabelling.",
+                 paste(unique(left$Ns_reg), collapse = ", "), suffix,
+                 if (nzchar(label)) paste0(" [", label, "]") else "",
+                 paste(utils::head(sprintf("%s %s (%.1f km2)", left$Ns_reg, left$cls, left$area), 10), collapse = "; ")),
+         call. = FALSE)
+  }
+  invisible(TRUE)
 }
 
 # Zones whose whole start-map land cover is kept as exogenous `_other` land: zones
@@ -962,7 +1013,7 @@ keep_outside_model_zones <- function(start_rows, coverage, class_col, endogenous
 # their targets so the engine writes them unchanged as static regions.
 record_outside_model_zones <- function(coverage, handling = c("keep", "other"), label = "") {
   handling <- match.arg(handling)
-  zones <- coverage[is.na(tg_area) | (handling == "other" & status != "harmonized"), .(Ns_reg, sm_area, tg_area, status)]
+  zones <- coverage[Ns_reg %in% outside_model_zone_ids(coverage, handling), .(Ns_reg, sm_area, tg_area, status)]
   zones <- zones[!is.na(sm_area)]
   if (exists("save_intermediate")) save_intermediate(zones, "outside_model_zones")
   message(sprintf(">>> Outside-model zones%s: %d zone(s) kept as exogenous _other land (%.1f km2).",

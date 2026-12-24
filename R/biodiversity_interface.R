@@ -114,6 +114,17 @@ bio_outside_model <- function(luc_dt) {
                  paste(utils::head(unique(sprintf('%s -> %s (%s %d)', moved$from_class, moved$to_class, moved$Ns_reg, moved$year)), 5),
                        collapse = '; ')), call. = FALSE)
   out <- dt[is_out(from_class)]
+  # A region is either in the model or outside it (gamble-cascade relabels whole zones). A region holding both
+  # *_other land and model land means a zone was relabelled only in part, and its model land would be scored
+  # without the macro model ever determining it (MAGNET 2026-12-23: GBR cropland kept as CRP|ARA).
+  mixed <- dt[Ns_reg %in% unique(out$Ns_reg) & !is_out(from_class), .(km2 = sum(value)), by = .(Ns_reg, from_class, year)]
+  if (nrow(mixed)) {
+    mixed <- mixed[, .(km2 = max(km2)), by = .(Ns_reg, from_class)][order(-km2)]
+    stop(sprintf('Region(s) %s hold both outside-model (*_other) land and model land: %s. A zone outside the model must be *_other land only; fix the outside-model relabelling in the downscaling.',
+                 paste(unique(mixed$Ns_reg), collapse = ', '),
+                 paste(utils::head(sprintf('%s %s (%.0f km2)', mixed$Ns_reg, mixed$from_class, mixed$km2), 8), collapse = '; ')),
+         call. = FALSE)
+  }
   first <- min(dt$year)
   per_year <- if (nrow(out)) out[, .(outside_model_km2 = sum(value)), by = .(Ns_reg, year)] else
     data.table(Ns_reg = character(), year = integer(), outside_model_km2 = numeric())

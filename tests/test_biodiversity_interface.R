@@ -26,19 +26,23 @@ check(isTRUE(all.equal(u[times == 2020, csar_uncovered_share], 8 / 400)), "cSAR 
 check(isTRUE(all.equal(u[times == 2030, csar_uncovered_share], 2 / 400)), "cSAR uncovered share 2030 = 2/400")
 
 # 2b. Outside-model land (*_other) is taken out and reported; a class change into or out of it stops
-lt <- data.table(ns = c(1L, 1L, 2L, 2L, 3L, 3L), Ns_reg = c("A", "A", "A", "A", "B", "B"), year = c(2030L, 2040L, 2030L, 2040L, 2030L, 2040L),
+lt <- data.table(ns = c(1L, 1L, 2L, 2L, 3L, 3L), Ns_reg = c("A", "A", "C", "C", "B", "B"), year = c(2030L, 2040L, 2030L, 2040L, 2030L, 2040L),
                  from_class = c("GRS", "GRS", "GRS_other", "GRS_other", "ONV_other", "ONV_other"),
                  to_class = c("ONV", "GRS", "GRS_other", "GRS_other", "ONV_other", "ONV_other"), value = c(10, 10, 5, 5, 7, 7))
 o <- bio_outside_model(lt)
 check(nrow(o$model) == 2L && !any(grepl("_other$", c(o$model$from_class, o$model$to_class))), "outside-model rows taken out")
 check(identical(o$classes, c("GRS_other", "ONV_other")), "outside-model classes listed")
-check(isTRUE(all.equal(o$outside[year == 2020L][order(Ns_reg), outside_model_km2], c(5, 7))), "outside-model area at the start year 2020 per region")
+check(isTRUE(all.equal(o$outside[year == 2020L][order(Ns_reg), outside_model_km2], c(7, 5))), "outside-model area at the start year 2020 per region (B, C)")
 check(isTRUE(all.equal(o$outside[year == 2040L, sum(outside_model_km2)], 12)), "outside-model area in 2040")
 check(nrow(bio_outside_model(lt[!grepl("_other", from_class)])$outside) == 0L, "no outside-model land: empty table")
 lt2 <- copy(lt); lt2[3, to_class := "CRP|ARA|WHT"]
 check(grepl("must stay unchanged", err(bio_outside_model(lt2))), "class change out of *_other land stops")
 lt3 <- copy(lt); lt3[1, to_class := "GRS_other"]
 check(grepl("must stay unchanged", err(bio_outside_model(lt3))), "class change into *_other land stops")
+# a region is either in the model or outside it: *_other land next to model land in one region stops (MAGNET GBR 2026-12-23)
+lt4 <- rbind(lt, data.table(ns = 4L, Ns_reg = "C", year = c(2030L, 2040L), from_class = "CRP|ARA", to_class = "CRP|ARA", value = 3))
+e4 <- err(bio_outside_model(lt4))
+check(grepl("hold both outside-model", e4) && grepl("C CRP\\|ARA \\(3 km2\\)", e4), "region with *_other and model land stops, naming region, class and area")
 
 # 3. Package fingerprint changes when code, data or the vendor record change
 tmp <- file.path(tempdir(), "ACT4CAPbiodiversity"); unlink(tmp, recursive = TRUE)

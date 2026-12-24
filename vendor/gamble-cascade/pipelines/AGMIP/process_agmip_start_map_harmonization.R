@@ -407,6 +407,10 @@ message(">>> Empirical prior estimated successfully.")
                                    handling = skipped_zone_handling,
                                    primary_rules = if (exists("current_model_cfg")) current_model_cfg$outside_model_primary_rules else NULL,
                                    label = paste0("AgMIP ", curr_mod, " - ", curr_scn))
+    # Every AgMIP start-map class has a target (agmip_class_sources.csv), so no class is
+    # exogenous: a zone outside the model must hold `_other` land only.
+    check_outside_model_zones(pt, coverage, class_col = "lu_class", handling = skipped_zone_handling,
+                              exogenous = character(0), label = paste0("AgMIP ", curr_mod, " - ", curr_scn))
     ds_start_map <- rbindlist(list(ds_start_map, pt), use.names = TRUE, fill = TRUE)
   }
 
