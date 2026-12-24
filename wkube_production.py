@@ -38,12 +38,13 @@ def routine(name, conf, cores=4, ram_gb=32, hours=24, local_gb=40):
     )
 
 
-def full(model):
-    return routine(f"full {model.upper()} all scenarios, no SWAT+ (PR #3)", {
+def full(model, scenario="all"):
+    label = "all scenarios" if scenario == "all" else f"scenario {scenario}"
+    return routine(f"full {model.upper()} {label}, GAMBLE prior (C.1 override), no SWAT+ (PR #3)", {
         "TASK": "all",
         "TRIAL": "0",
         "MACRO_MODEL": model,
-        "SCENARIO": "all",
+        "SCENARIO": scenario,
         "INPUT_FILE": "20261210_act4cap_agmip_merge.csv",
         "YEARS": "2020,2030,2040,2050",
         "RUN_SWAT": "0",
@@ -53,7 +54,9 @@ def full(model):
         "RESOLUTION": "10km",
         "NCORES": "4",
         "FORCE": "0",
-        "VERSION_TAG": "prod20261222",  # new output folders: nothing from earlier jobs is reused or overwritten
+        # prior20261224: first runs with the GAMBLE prior (VENDOR_PROVENANCE.json "prior"); new output folders, nothing
+        # from earlier jobs (prod20261222, run without prior) is reused or overwritten
+        "VERSION_TAG": "prior20261224",
         "WORK_DIR": "/mnt/wdrv/ACT4CAP-model-pipeline",
         "OUTPUT_DIR": "03_outputs",
         "INPUT_DIR": "00_inputs/macro_models",
@@ -61,6 +64,8 @@ def full(model):
     })
 
 
+# Test of the prior wiring: one model and scenario (CAPRI base), then the full runs
+prior_test_capri = full("capri", "base")
 full_globiom = full("globiom")
 full_capri = full("capri")
 full_magnet = full("magnet")

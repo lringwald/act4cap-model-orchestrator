@@ -326,17 +326,51 @@ locate_existing_downscaling <- function(model, scenario, out_dir, gamble_dir, do
 # included; R/run_identity.R), the sha256 of the macro-model input, and the run settings. Written as
 # act4cap_downscale_stamp.json next to the outputs once the run has finished; outputs are taken over by a later stage
 # or job only when its own stamp is identical (check_downscale_stamp), wherever they were found.
+# The MNL prior the AgMIP downscaling must use, pinned in VENDOR_PROVENANCE.json ("prior"; user decision 2026-12-24:
+# the 2026-12-23 runs ran without one because gamble-cascade's default AGMIP_PRIOR_SOURCE is "none"). No prior block,
+# another source, or files without sha256 stop the run: there is no downscaling without the prior.
+pinned_prior <- function(gamble_dir) {
+  pr <- jsonlite::read_json(file.path(gamble_dir, "VENDOR_PROVENANCE.json"))$prior
+  if (is.null(pr) || !identical(pr$source, "gamble_predictor"))
+    stop("VENDOR_PROVENANCE.json pins no gamble_predictor prior (\"prior\" block): the AgMIP downscaling does not run without its MNL prior.", call. = FALSE)
+  for (k in c("predictor", "design")) {
+    if (!nzchar(pr[[k]] %||% "") || !grepl("^[0-9a-f]{64}$", pr[[paste0(k, "_sha256")]] %||% ""))
+      stop(sprintf("VENDOR_PROVENANCE.json prior: '%s' needs a path and a sha256.", k), call. = FALSE)
+  }
+  if (!is.logical(pr$allow_c1_hard) || length(pr$allow_c1_hard) != 1)
+    stop("VENDOR_PROVENANCE.json prior: allow_c1_hard must be true or false (the rulebook C.1 decision).", call. = FALSE)
+  pr
+}
+
+# Stop unless gamble-cascade recorded the pinned prior for this run (its run manifest, key pixel_prior_models).
+check_prior_applied <- function(job_downscale_dir, prior) {
+  mf <- list.files(job_downscale_dir, pattern = "_run_manifest\\.json$", full.names = TRUE)
+  if (length(mf) != 1) stop(sprintf("Expected one gamble-cascade run manifest in %s, found %d: cannot confirm the prior was applied.", job_downscale_dir, length(mf)), call. = FALSE)
+  pm <- jsonlite::read_json(mf)$pixel_prior_models
+  got <- c(source = pm$prior_source %||% "none", predictor = pm$predictor$sha256 %||% "", design = pm$design$sha256 %||% "",
+           c1_override = as.character(isTRUE(pm$c1$override)))
+  want <- c(source = "gamble_predictor", predictor = prior$predictor_sha256, design = prior$design_sha256,
+            c1_override = as.character(isTRUE(prior$allow_c1_hard) && identical(pm$c1$status, "hard")))
+  bad <- names(want)[got != want]
+  if (length(bad)) stop(sprintf("gamble-cascade did not apply the pinned prior (%s: recorded %s, expected %s; %s).",
+                                paste(bad, collapse = ", "), paste(got[bad], collapse = ", "), paste(want[bad], collapse = ", "), basename(mf)), call. = FALSE)
+  invisible(pm)
+}
+
 downscale_stamp_spec <- function(model, scenario, vintage_info, gamble_dir, years, grid_mapping) {
   vp <- file.path(gamble_dir, "VENDOR_PROVENANCE.json")
   if (!file.exists(vp)) stop("VENDOR_PROVENANCE.json missing in ", gamble_dir, ": cannot tell which gamble-cascade commit runs.", call. = FALSE)
   if (is.null(vintage_info$sha256) || !grepl("^[0-9a-f]{64}$", vintage_info$sha256))
     stop("Macro-model input ", vintage_info$name, " has no sha256: results cannot be tied to their input.", call. = FALSE)
   v <- jsonlite::read_json(vp)
+  pr <- pinned_prior(gamble_dir)
   list(model = tolower(model), scenario = tolower(scenario),
        orchestrator_code_state = act4cap_code_state()$state,
        input_file = vintage_info$name, input_sha256 = vintage_info$sha256,
        gamble_cascade_commit = v$gamble_cascade_commit, cascade_core_commit = v$cascade_core_commit,
-       years = years, grid_mapping = grid_mapping)
+       years = years, grid_mapping = grid_mapping,
+       prior_source = pr$source, prior_predictor_sha256 = pr$predictor_sha256, prior_design_sha256 = pr$design_sha256,
+       prior_allow_c1_hard = isTRUE(pr$allow_c1_hard))
 }
 downscale_stamp_path <- function(job_downscale_dir) file.path(job_downscale_dir, "act4cap_downscale_stamp.json")
 
@@ -478,6 +512,16 @@ run_act4cap_cascade_downscaling <- function(model,
   Sys.setenv(NCORES = as.character(ncores))
   Sys.setenv(AGMIP_GRID_MAPPING = grid_mapping)
   Sys.setenv(AGMIP_YEARS = agmip_years)
+  # MNL prior (pinned_prior): gamble-cascade checks both files against the sha256 its config pins
+  prior <- pinned_prior(valid_gamble)
+  for (k in c("predictor", "design")) {
+    pf <- file.path(valid_gamble, prior[[k]])
+    if (!file.exists(pf)) stop(sprintf("Prior %s %s is missing (placed from the gamble-cascade data folder as an external input).", k, pf), call. = FALSE)
+  }
+  Sys.setenv(AGMIP_PRIOR_SOURCE = prior$source,
+             AGMIP_GAMBLE_PREDICTOR = normalizePath(file.path(valid_gamble, prior$predictor), winslash = "/"),
+             AGMIP_GAMBLE_DESIGN = normalizePath(file.path(valid_gamble, prior$design), winslash = "/"),
+             AGMIP_ALLOW_C1_HARD = if (isTRUE(prior$allow_c1_hard)) "1" else "0")
   # cascade-core: the package the image installed from the vendored pin (Dockerfile; RemoteSha in its DESCRIPTION)
   if (!requireNamespace("cascadecore", quietly = TRUE))
     stop("cascade-core (package cascadecore) is not installed; the image installs it from vendor/gamble-cascade/external/cascade-core.", call. = FALSE)
@@ -505,6 +549,7 @@ run_act4cap_cascade_downscaling <- function(model,
     stop(sprintf('Cascade downscaling finished but no output land-use file could be found in %s.', job_downscale_dir))
   }
   res$input_vintage <- vintage_info
+  check_prior_applied(dirname(res$lu_file), prior)
   unlink(temp_dir_out, recursive = TRUE)  # this call's own intermediates; kept only when the run fails
   jsonlite::write_json(c(stamp, list(finished_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), lu_file = basename(res$lu_file))),
                        downscale_stamp_path(dirname(res$lu_file)), auto_unbox = TRUE, pretty = TRUE)
