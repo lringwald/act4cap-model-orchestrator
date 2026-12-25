@@ -334,7 +334,8 @@ build_split_composition <- function(pred, design, units) {
 #'   "neutral": every such unit gets utility 0, also where the whole region has none (no flat regions).
 #'   "stop": any such unit stops when the adapter is built.
 #'   Independently, check_prior_coverage() stops when too much of the domain is left without a model utility.
-#' @param pooled_regions Ns_reg values whose (unseen) group may use the pooled coefficients (explicit opt-in).
+#' @param pooled_regions Ns_reg values whose (unseen) group may use the pooled coefficients (explicit opt-in); a unit whose
+#'   own group equals one of them is opted in too (e.g. CYP units inside the merged region GCM).
 #' @param stlag_partial where the spatial lag is built from the neighbours present (region-isolated state):
 #'   "region_border" (default) only for units whose neighbourhood was complete in the fit but is cut by the
 #'   region border; "all_incomplete" for every unit with fewer than 8 neighbour cells in its region. There the
@@ -377,7 +378,8 @@ make_gamble_predictor_adapter <- function(pred, units, class_map, split_comp, mo
   # parameters per row: label must be a fitted group, or the region opted in to pooled coefficients
   # the predictor cuts the group key itself when the fit did (groups$sliced: CAPRI_NUTS -> 2-letter country)
   units[, seen := (if (isTRUE(pred$groups$sliced)) substr(get(gcol), 1, 2) else get(gcol)) %in% pred$groups$levels]
-  units[, pooled_ok := !seen & Ns_reg %in% pooled_regions]
+  # the opt-in names regions; it also reaches a unit whose own group is such a region (CYP units in MAGNET's GCM)
+  units[, pooled_ok := !seen & (Ns_reg %in% pooled_regions | get(gcol) %in% pooled_regions)]
   units[, predict_row := has_cov & (seen | pooled_ok)]
   no_model <- units[predict_row == FALSE, .(units = .N, no_cov = sum(!has_cov), unseen_group = sum(has_cov & !seen & !pooled_ok),
                                              groups = paste(unique(get(gcol)[!seen]), collapse = "|")), by = Ns_reg]
@@ -684,8 +686,9 @@ prepare_gamble_predictor_prior <- function(pcfg, domain, run_classes, grid_mappi
   if (!"area_km2" %in% names(domain)) stop("prepare_gamble_predictor_prior: domain needs area_km2 per unit (coverage gate)")
   dom_area <- as.data.table(domain)[, .(area_km2 = sum(area_km2)), by = .(ns = as.character(ns))]
   domain <- unique(as.data.table(domain)[, .(ns = as.character(ns), Ns_reg = as.character(Ns_reg))])
+  # Regions missing from re_groups.csv (a merged region of another macro model, e.g. MAGNET's GCM = GRC + CYP + MLT)
+  # are checked below, once the input space is read: allowed only when every unit carries its own group there.
   miss_reg <- setdiff(domain$Ns_reg, re_groups$Ns_reg)
-  if (length(miss_reg)) stop("regions missing from re_groups.csv: ", paste(miss_reg, collapse = ", "))
   # Cell coordinates from the master-mapping vintage the DESIGN was built on (found by its recorded file
   # name next to the run's mapping, checked by hash); the run's own vintage must place every domain cell at
   # the same coordinates, else stop (the stlag geometry would differ from the fit's).
@@ -734,6 +737,20 @@ prepare_gamble_predictor_prior <- function(pcfg, domain, run_classes, grid_mappi
   }
   ins <- if (nzchar(pcfg$input_space_dir %||% ""))
     read_predictor_input_space(pcfg$input_space_dir, pcfg$input_space_sha256, des_sha, obj$sha256) else NULL
+  # A region missing from re_groups.csv takes no label of its own: each unit's own input-space group (as the
+  # <cell>_BEL / <cell>_LUX units of BLX) is then the only label. Every unit of the region must have one, else stop.
+  regions_by_unit_group <- NULL
+  if (length(miss_reg)) {
+    ig <- if (!is.null(ins) && "group" %in% names(ins$data)) unique(as.data.table(ins$data)[, .(ns = as.character(ns), group)]) else NULL
+    mu <- domain[Ns_reg %in% miss_reg]
+    if (!is.null(ig)) mu <- merge(mu, ig, by = "ns", all.x = TRUE) else mu[, group := NA_character_]
+    bad <- mu[is.na(group), .(units = .N), by = Ns_reg]
+    if (nrow(bad)) stop("regions missing from re_groups.csv: ", paste(bad$Ns_reg, collapse = ", "),
+                        " (units without their own input-space group: ", paste(sprintf("%s %d", bad$Ns_reg, bad$units), collapse = ", "), ")")
+    regions_by_unit_group <- mu[, .(units = .N, groups = paste(sort(unique(group)), collapse = "|")), by = Ns_reg]
+    message(sprintf(">>> Regions not in re_groups.csv, labelled by their units' own groups: %s",
+                    paste(sprintf("%s (%s)", regions_by_unit_group$Ns_reg, regions_by_unit_group$groups), collapse = "; ")))
+  }
   units <- build_predictor_units(pred, design, domain, re_groups, cc, if (is.null(ins)) NULL else ins$data, unit_cell = unit_cell)
   design_lag_complete <- rowSums(design$X_mat[, pred$nbhd_lag$cols, drop = FALSE]) > 0
   if (nrow(units) != nrow(domain)) stop("unit table rows != domain units")
@@ -753,6 +770,7 @@ prepare_gamble_predictor_prior <- function(pcfg, domain, run_classes, grid_mappi
   }
   coverage <- check_prior_coverage(adapter$units, dom_area, pcfg$coverage_gate %||% list(), target_regions)
   unseen <- re_groups[Ns_reg %in% domain$Ns_reg & !in_fit]
+  if (!is.null(regions_by_unit_group)) unseen <- rbind(unseen, data.table(Ns_reg = regions_by_unit_group$Ns_reg), fill = TRUE)
   provenance <- list(
     prior_source = "gamble_predictor",
     predictor = list(path = obj$path, sha256 = obj$sha256, built = format(pred$provenance$built),
@@ -808,6 +826,7 @@ prepare_gamble_predictor_prior <- function(pcfg, domain, run_classes, grid_mappi
                     regions_with_missing_area = coverage$regions[area_without_km2 > 0]),
     no_model_units_by_region = adapter$info$no_model_units,
     regions_without_fitted_group = unseen$Ns_reg,
+    regions_by_unit_group = regions_by_unit_group,
     pooled_regions = adapter$info$pooled_regions,
     pooled = list(regions = adapter$info$pooled_regions, coefficients = "population-level (unseen = 'pooled')",
                   mundlak_means = if (identical(adapter$info$pooled_mundlak, "pooled"))
